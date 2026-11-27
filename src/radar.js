@@ -13,7 +13,7 @@ const dias = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${
 const menosMeses = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1 - n, d)); return dt.toISOString().slice(0, 10); };
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 
-async function calcular({ meses = 4, ate = todayIso(), professionalId = null } = {}) {
+async function calcular({ meses = 4, ate = todayIso(), professionalId = null, comVisitas = false } = {}) {
   const de = menosMeses(ate, meses);
   const [y1, m1] = de.split('-').map(Number); const [y2, m2] = ate.split('-').map(Number);
   const rows = await db.all("SELECT year, month, data FROM monthly_reports WHERE kind = 'visitas' AND year * 100 + month BETWEEN ? AND ? ORDER BY year, month", y1 * 100 + m1, y2 * 100 + m2);
@@ -104,6 +104,7 @@ async function calcular({ meses = 4, ate = todayIso(), professionalId = null } =
       ultimo_barbeiro: nomePro(ultima.p), ultimo_barbeiro_id: ultima.p,
       barbeiros: Object.entries(contagem).sort((a, b) => b[1] - a[1]).map(([pid, n]) => ({ professional_id: Number(pid), nome: nomePro(Number(pid)), visitas: n })),
       intervalo_medio: intervalos.length ? Math.round(intervalos.reduce((a, b) => a + b, 0) / intervalos.length) : null,
+      ...(comVisitas ? { k: c.k, historico: vs.map((v) => ({ d: v.d, p: v.p, nome: nomePro(v.p) })) } : {}),
       origem: c.cap?.como || null, cadastro: c.cap?.cadastro || null, indicado_por: c.cap?.indicado || null,
       meses_de_casa: c.cap?.cadastro ? Math.max(0, Math.floor(dias(c.cap.cadastro, ate) / 30.4)) : null,
     });

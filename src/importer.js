@@ -476,7 +476,19 @@ async function analyze(files, escolhido = {}) {
     return { k: cli.chave, nk: chaveNome(cli.nome, segredoCli), nome: cli.nome, como: String(r['COMO CONHECEU'] || '').trim() || null, cadastro: brDate(r['DATA DE CADASTRO']), indicado: String(r['INDICADO POR'] || '').replace(/\s+-\s+.*$/, '').trim() || null };
   }).filter((c) => c.cadastro) : null;
 
+  // ---- listas de assinantes (situação de hoje) e de cancelamentos, para cruzar com quem atendeu o cliente
+  const segredoLista = reports.assinantes || reports.cancelamentos ? await ensureSecret('radar_secret') : null;
+  const assinantesLista = reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE).map((r) => {
+    const cli = clienteDe(r.CLIENTE, segredoLista);
+    return { k: cli.chave, nk: chaveNome(cli.nome, segredoLista), nome: cli.nome, plano: r.PLANO || null, status: normalize(r.STATUS) || null, criado: brDate(r['DATA DE CRIACAO']) };
+  }) : null;
+  const cancelamentosLista = reports.cancelamentos ? reports.cancelamentos.filter((r) => r.CLIENTE).map((r) => {
+    const cli = clienteDe(r.TELEFONE ? `${r.CLIENTE} - ${r.TELEFONE}` : r.CLIENTE, segredoLista);
+    return { k: cli.chave, nk: chaveNome(cli.nome, segredoLista), nome: cli.nome, plano: r.PLANO || null, assinatura: brDate(r['DATA ASSINATURA']), cancelamento: brDate(r['DATA DE CANCELAMENTO']), motivo: String(r.MOTIVO || '').trim() || null, usuario: String(r.USUARIO || '').trim() || null };
+  }).filter((c) => c.cancelamento) : null;
+
   return {
+    assinantes_lista: assinantesLista, cancelamentos_lista: cancelamentosLista,
     ticket_pro: ticketPro, vendas_planos: vendasPlanos, captacao,
     comissoes, bruto_pro: brutoPro, visitas,
     unidade: Object.keys(unidade).length ? unidade : null,
@@ -625,6 +637,13 @@ async function apply(plan) {
       await saveReport(q, y, m, 'comissoes', { ...plan.comissoes, lista, atualizado: new Date().toISOString() });
     }
 
+    // situação dos assinantes (foto do dia da importação) e cancelamentos guardados pelo mês do cancelamento
+    if (plan.assinantes_lista?.length && y && m) await saveReport(q, y, m, 'assinantes_lista', { em: new Date().toISOString(), lista: plan.assinantes_lista });
+    if (plan.cancelamentos_lista?.length) {
+      const porMes = new Map();
+      for (const c of plan.cancelamentos_lista) { const km = c.cancelamento.slice(0, 7); const mm = Number(km.slice(5)); if (!(mm >= 1 && mm <= 12)) continue; if (!porMes.has(km)) porMes.set(km, []); porMes.get(km).push(c); }
+      for (const [km, lista] of porMes) await saveReport(q, Number(km.slice(0, 4)), Number(km.slice(5, 7)), 'cancelamentos_lista', { lista });
+    }
     if (plan.ticket_pro && y && m) {
       const lista = [];
       for (const t of plan.ticket_pro) { const { nome_cashbarber, existente, id, ...v } = t; lista.push({ professional_id: await ensurePro(t), ...v }); }

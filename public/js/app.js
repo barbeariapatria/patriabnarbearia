@@ -285,6 +285,7 @@
     { path: 'clientes', label: 'Radar de clientes', icon: 'eye', title: 'Radar de clientes' },
     { path: 'pacotes', label: 'Pacotes e cosméticos', icon: 'bag', title: 'Venda de pacotes e cosméticos', month: true },
     { group: 'Administração', admin: true },
+    { path: 'admin/fidelizacao', label: 'Fidelização', icon: 'eye', title: 'Fidelização: sumidos, cancelamentos e inadimplentes', admin: true },
     { path: 'admin/importar', label: 'Importar CashBarber', icon: 'download', title: 'Importar relatórios do CashBarber', admin: true },
     { path: 'admin/dados', label: 'Dados do mês', icon: 'db', title: 'Dados do mês', month: true, admin: true },
     { path: 'admin/lancamentos', label: 'Lançamentos', icon: 'edit', title: 'Lançamentos por profissional', month: true, admin: true },
@@ -1650,6 +1651,90 @@
         </div></div>`;
   }
 
+  // ============================================================ Fidelização (onde está o gargalo)
+  let fidDias = 90;
+  async function viewFidelizacao(view) {
+    const f = await api(`/api/fidelizacao?dias=${fidDias}`);
+    const R = f.resumo;
+    $('#pageSub').textContent = `${dataCurta(f.de)} a ${dataCurta(f.ate)} · cada cliente ligado ao barbeiro que o atendeu por último`;
+    const B = f.barbeiros;
+    // pior e melhor de cada coluna (para achar o gargalo)
+    const extremo = (k, maiorEhPior) => { const v = B.map((b) => b[k]).filter((x) => x != null); return { pior: maiorEhPior ? Math.max(...v) : Math.min(...v), melhor: maiorEhPior ? Math.min(...v) : Math.max(...v) }; };
+    const cols = { taxa_retorno: extremo('taxa_retorno', false), fidelidade: extremo('fidelidade', false), taxa_sumidos: extremo('taxa_sumidos', true), taxa_cancelamento: extremo('taxa_cancelamento', true), inadimplentes: extremo('inadimplentes', true) };
+    const cor = (k, v) => (v == null || B.length < 2 ? '' : v === cols[k].pior ? 'color:var(--bad);font-weight:700' : v === cols[k].melhor ? 'color:var(--good);font-weight:700' : '');
+    const seletor = `<div class="seg">${[60, 90, 120].map((n) => `<button class="btn btn-sm ${n === fidDias ? 'btn-primary' : ''}" data-dias="${n}">${n} dias</button>`).join(' ')}</div>`;
+    const csv = (nome, cab, linhas) => { const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const blob = new Blob(['﻿' + [cab, ...linhas].map((l) => l.map(q).join(';')).join('\n')], { type: 'text/csv;charset=utf-8' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+    const proOpts = (lista) => [...new Set(lista.map((x) => x.ultimo_barbeiro || 'Sem visita'))].sort().map((n) => `<option>${esc(n)}</option>`).join('');
+    view.innerHTML = `
+      <div style="display:flex;justify-content:flex-end;margin-bottom:12px">${seletor}</div>
+      <div class="grid g-auto">
+        ${kpi({ label: 'Clientes atendidos', value: int(R.clientes_90d), foot: `nos últimos ${f.janela} dias`, ic: 'users' })}
+        ${kpi({ label: 'Em risco', value: int(R.risco), foot: '31 a 60 dias sem vir', ic: 'alert', tone: 'warn' })}
+        ${kpi({ label: 'Sumidos', value: int(R.sumidos), foot: `mais de 60 dias sem vir · ${int(R.sumidos_clube)} do clube (com risco)`, ic: 'x', tone: 'bad' })}
+        ${kpi({ label: 'Cancelaram o clube', value: int(R.cancelamentos), foot: `nos últimos ${f.janela} dias`, ic: 'trash', tone: 'bad' })}
+        ${kpi({ label: 'Inadimplentes', value: int(R.inadimplentes), foot: R.inadimplentes_foto ? `situação de ${R.inadimplentes_foto}` : 'sem a lista de assinantes ainda', ic: 'cash', tone: 'warn' })}
+      </div>
+
+      <div class="card fade-in" style="margin-top:18px">
+        <div class="card-h"><h3>${icon('target')} Onde está o gargalo · por barbeiro</h3></div>
+        <div class="table-wrap"><table class="t">
+          <thead><tr><th>Barbeiro</th><th class="r">Clientes</th><th class="r">Voltaram</th><th class="r">Voltam com ele</th><th class="r">Em risco</th><th class="r">Sumidos</th><th class="r">Do clube</th><th class="r">Cancelaram o clube</th><th class="r">Inadimplentes</th></tr></thead>
+          <tbody>${B.map((b) => `<tr>
+            <td><span style="display:inline-flex;align-items:center;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:11px;background:${proColor(b.professional_id)};color:#fff;border:none">${esc(initials(b.nome))}</span><b>${esc(b.nome)}</b></span></td>
+            <td class="r num">${int(b.clientes_90d)}</td>
+            <td class="r num" style="${cor('taxa_retorno', b.taxa_retorno)}">${pct(b.taxa_retorno)}</td>
+            <td class="r num" style="${cor('fidelidade', b.fidelidade)}">${b.fidelidade == null ? '—' : pct(b.fidelidade)}</td>
+            <td class="r num">${int(b.risco)}</td>
+            <td class="r num" style="${cor('taxa_sumidos', b.taxa_sumidos)}">${int(b.sumidos)}<div class="muted" style="font-size:11px">${pct(b.taxa_sumidos)} dos clientes</div></td>
+            <td class="r num">${int(b.clube_atendidos)}</td>
+            <td class="r num" style="${cor('taxa_cancelamento', b.taxa_cancelamento)}">${int(b.cancelamentos)}${b.taxa_cancelamento != null ? `<div class="muted" style="font-size:11px">${pct(b.taxa_cancelamento)} do clube dele</div>` : ''}</td>
+            <td class="r num" style="${cor('inadimplentes', b.inadimplentes)}">${int(b.inadimplentes)}</td></tr>`).join('')}</tbody>
+        </table></div>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Em vermelho o pior de cada coluna; em verde o melhor. Voltaram = clientes atendidos por ele no período que vieram de novo. Voltam com ele = das voltas, quantas foram com ele. Sumidos, cancelamentos e inadimplentes contam para o barbeiro que atendeu o cliente por último.</p>
+      </div>
+
+      <div class="grid g-2" style="margin-top:18px">
+        <div class="card fade-in"><div class="card-h"><h3>${icon('alert')} Por que cancelaram</h3></div>
+          <div class="comp-list">${f.motivos.map((m) => `<div class="comp-item"><div class="l"><span>${esc(m.nome)}</span><b class="num">${int(m.n)}</b></div><div class="bar"><i style="width:${(m.n / Math.max(1, f.motivos[0]?.n || 1)) * 100}%;background:var(--bad)"></i></div></div>`).join('') || '<span class="muted">Sem cancelamentos no período</span>'}</div></div>
+        <div class="card fade-in"><div class="card-h"><h3>${icon('users')} Último barbeiro de quem cancelou / está inadimplente</h3></div>
+          <div class="table-wrap"><table class="t"><thead><tr><th>Barbeiro</th><th class="r">Cancelaram</th><th class="r">Inadimplentes</th></tr></thead>
+          <tbody>${[...new Set([...f.cancel_por_barbeiro, ...f.inad_por_barbeiro].map((x) => x.nome))].map((n) => `<tr><td><b>${esc(n)}</b></td><td class="r num">${int(f.cancel_por_barbeiro.find((x) => x.nome === n)?.n || 0)}</td><td class="r num">${int(f.inad_por_barbeiro.find((x) => x.nome === n)?.n || 0)}</td></tr>`).join('')}</tbody></table></div>
+          ${R.cancelamentos_sem_visita ? `<p class="muted" style="font-size:12px;margin:10px 0 0">"Sem barbeiro" = cliente sem visita registrada nos últimos 6 meses antes de cancelar.</p>` : ''}</div>
+      </div>
+
+      ${[['sumidos', 'Clientes sumidos e em risco', f.sumidos, ['Cliente', 'Clube', 'Último barbeiro', 'Última visita', 'Sem vir há', 'Vinha a cada', 'Visitas', 'Situação'],
+          (c) => [c.nome, c.clube ? 'sim' : 'não', c.ultimo_barbeiro, dataCurta(c.ultima), `${c.dias_sem_vir} dias`, c.intervalo_medio ? `${c.intervalo_medio} dias` : '—', c.visitas, c.situacao === 'sumido' ? 'Sumido' : 'Em risco']],
+        ['cancel', 'Cancelaram o clube', f.cancelamentos, ['Cliente', 'Plano', 'Cancelou em', 'Ficou no clube', 'Motivo', 'Último barbeiro', 'Última visita', 'Sem vir ao cancelar'],
+          (c) => [c.nome, c.plano, dataCurta(c.cancelamento), c.meses_de_clube == null ? '—' : `${c.meses_de_clube} meses`, c.motivo, c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir_ao_cancelar == null ? '—' : `${c.dias_sem_vir_ao_cancelar} dias`]],
+        ['inad', 'Inadimplentes', f.inadimplentes, ['Cliente', 'Plano', 'Status', 'Assinante desde', 'Último barbeiro', 'Última visita', 'Sem vir há'],
+          (c) => [c.nome, c.plano, c.status, dataCurta(c.assinante_desde), c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir == null ? '—' : `${c.dias_sem_vir} dias`]],
+      ].map(([id, titulo, lista, cab, linha]) => `<div class="card fade-in" style="margin-top:18px" data-lista="${id}">
+        <div class="card-h"><h3>${esc(titulo)} <span class="muted" style="font-weight:400">(${int(lista.length)})</span></h3><div class="grow"></div>
+          <select class="cell" data-filtro aria-label="Barbeiro"><option value="">Todos os barbeiros</option>${proOpts(lista)}</select>
+          <button class="btn btn-sm" data-csv>${icon('download')} CSV</button></div>
+        <div data-corpo></div></div>`).join('')}`;
+    $$('[data-dias]', view).forEach((b) => b.onclick = () => { fidDias = Number(b.dataset.dias); route(); });
+    const defs = {
+      sumidos: [f.sumidos, ['Cliente', 'Clube', 'Último barbeiro', 'Última visita', 'Sem vir há', 'Vinha a cada', 'Visitas', 'Situação'], (c) => [c.nome, c.clube ? 'sim' : 'não', c.ultimo_barbeiro, dataCurta(c.ultima), `${c.dias_sem_vir} dias`, c.intervalo_medio ? `${c.intervalo_medio} dias` : '—', c.visitas, c.situacao === 'sumido' ? 'Sumido' : 'Em risco']],
+      cancel: [f.cancelamentos, ['Cliente', 'Plano', 'Cancelou em', 'Ficou no clube', 'Motivo', 'Último barbeiro', 'Última visita', 'Sem vir ao cancelar'], (c) => [c.nome, c.plano, dataCurta(c.cancelamento), c.meses_de_clube == null ? '—' : `${c.meses_de_clube} meses`, c.motivo, c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir_ao_cancelar == null ? '—' : `${c.dias_sem_vir_ao_cancelar} dias`]],
+      inad: [f.inadimplentes, ['Cliente', 'Plano', 'Status', 'Assinante desde', 'Último barbeiro', 'Última visita', 'Sem vir há'], (c) => [c.nome, c.plano, c.status, dataCurta(c.assinante_desde), c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir == null ? '—' : `${c.dias_sem_vir} dias`]],
+    };
+    $$('[data-lista]', view).forEach((card) => {
+      const [lista, cab, linha] = defs[card.dataset.lista];
+      let limite = 30;
+      const filtrada = () => { const v = $('[data-filtro]', card).value; return lista.filter((c) => !v || (c.ultimo_barbeiro || 'Sem visita') === v); };
+      const desenhar = () => {
+        const l = filtrada();
+        $('[data-corpo]', card).innerHTML = l.length ? `<div class="table-wrap"><table class="t"><thead><tr>${cab.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${l.slice(0, limite).map((c) => `<tr>${linha(c).map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+          ${l.length > limite ? '<button class="btn btn-sm" data-mais style="margin-top:10px">Mostrar mais</button>' : ''}` : emptyState('Nenhum cliente', '');
+        $('[data-mais]', card)?.addEventListener('click', () => { limite += 100; desenhar(); });
+      };
+      $('[data-filtro]', card).onchange = () => { limite = 30; desenhar(); };
+      $('[data-csv]', card).onclick = () => csv(`${card.dataset.lista}-${f.ate}.csv`, cab, filtrada().map(linha));
+      desenhar();
+    });
+  }
+
   // ============================================================ Radar de clientes
   let radarMeses = 4;
   const radarFiltro = { status: 'perdido', pro: '', busca: '', limite: 50 };
@@ -2367,6 +2452,7 @@
     profissionais: viewPros,
     comissoes: viewComissoes,
     clientes: viewRadar,
+    'admin/fidelizacao': viewFidelizacao,
     pacotes: viewPacotes,
     'admin/lancamentos': viewAdminLanc,
     'admin/equipe': viewAdminTeam,

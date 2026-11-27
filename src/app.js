@@ -13,6 +13,7 @@ const metas = require('./metas');
 const radar = require('./radar');
 const pacotes = require('./pacotes');
 const previa = require('./previa');
+const fidelizacao = require('./fidelizacao');
 const { normalize } = require('./team');
 
 // Prepara o banco uma vez por instância (em serverless, a cada "cold start")
@@ -215,6 +216,8 @@ app.get('/api/previa', auth.requireAuth, needPros, wrap(async (req) => {
   if (!access.canShop(req.access)) { r.fechamento = null; r.acoes = []; }
   return { ...r, restrito: own };
 }));
+// ---------------------------------------------------------------- Fidelização (só o dono: tem nomes de clientes de todos)
+app.get('/api/fidelizacao', auth.requireAdmin, wrap(async (req) => fidelizacao.calcular({ janela: Math.min(180, Math.max(30, Number(req.query.dias) || 90)) })));
 // ---------------------------------------------------------------- Metas individuais
 // Barbeiro com "só os próprios números" vê só a dele; o painel de cada um atualiza com o robô (20h)
 app.get('/api/metas-individuais', auth.requireAuth, needPros, wrap(async (req) => {
@@ -622,7 +625,7 @@ app.post('/api/robo/importar', robotAuth, wrap(async (req) => {
   if (!files.length) throw new Error('Nenhum arquivo recebido');
   let plan = await importer.analyze(files, { ano: req.body.ano, mes: req.body.mes });
   // robô no modo clientes: grava só as visitas do mês (Radar de clientes); o resto do painel não muda
-  if (req.body.somente === 'clientes') plan = { ano: plan.ano, mes: plan.mes, relatorios: plan.relatorios, ignorados: plan.ignorados, visitas: plan.visitas, captacao: plan.captacao, vendas_planos: plan.vendas_planos, somente_visitas: true };
+  if (req.body.somente === 'clientes') plan = { ano: plan.ano, mes: plan.mes, relatorios: plan.relatorios, ignorados: plan.ignorados, visitas: plan.visitas, captacao: plan.captacao, vendas_planos: plan.vendas_planos, cancelamentos_lista: plan.cancelamentos_lista, somente_visitas: true };
   const y = plan.ano; const m = plan.mes;
   const ignoradosPorSeguranca = [];
   if (y && m) {
@@ -644,6 +647,7 @@ app.post('/api/robo/importar', robotAuth, wrap(async (req) => {
     if (plan.comissoes && !(plan.comissoes.total_bruto > 0)) { ignoradosPorSeguranca.push('comissões (zerado)'); plan.comissoes = null; }
     // "manter_assinantes": os assinantes servem só para separar novas assinaturas de recorrência; a base de assinantes
     // gravada no mês não muda (só os cancelamentos do mês são atualizados)
+    if (req.body.manter_assinantes) plan.assinantes_lista = null;
     if (req.body.manter_assinantes && plan.assinaturas) {
       const atualRep = await db.get('SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = ?', y, m, 'assinaturas');
       let antigo = null; try { antigo = atualRep ? (typeof atualRep.data === 'string' ? JSON.parse(atualRep.data) : atualRep.data) : null; } catch {}

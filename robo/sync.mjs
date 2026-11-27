@@ -1154,7 +1154,7 @@ async function main() {
       // modo clientes: só o Histórico de agendamentos (o resto do painel não muda)
       // EXPLORAR=30,11,22 (modo testar): abre só esses relatórios e mostra todas as colunas (nada é enviado)
       const explorar = MODO === 'testar' && process.env.EXPLORAR ? process.env.EXPLORAR.split(/[,\s]+/).filter(Boolean).map((n) => ({ url: /^\//.test(n) ? n : `/relatorio/relatorio${n.padStart(2, '0')}`, nome: `explorar ${n}`, periodo: true })) : null;
-      for (const pg of explorar || (MODO === 'clientes' ? PAGINAS.filter((x) => /relatorio(03|30)$/.test(x.url || '')) : PAGINAS)) {
+      for (const pg of explorar || (MODO === 'clientes' ? PAGINAS.filter((x) => /relatorio(03|30|21)$/.test(x.url || '')) : PAGINAS)) {
         const nome = pg.nome || pg.url;
         try {
           if (pg.comissoes) {
@@ -1278,7 +1278,7 @@ async function main() {
       if (!FILIAL_ID) log('  Código da filial Village não apareceu nas respostas do CashBarber (relatórios que pedem filial podem falhar).');
       log(`  Arquivos para o painel: ${tipos.join(', ') || '(nenhum)'}`);
       // envia o que conseguiu; o que faltou fica relatado (cada relatório só substitui a sua parte no painel)
-      const faltam = (MODO === 'clientes' ? ['agendamentos', 'vendas_planos'] : ['comandas', 'vendas', 'agendamentos', 'servicos', 'assinantes', 'cancelamentos', 'equipe', ...(PAGINAS.some((p) => p.comissoes) ? ['comissoes'] : [])]).filter((t) => !porTipo[t]);
+      const faltam = (MODO === 'clientes' ? ['agendamentos', 'vendas_planos', 'cancelamentos'] : ['comandas', 'vendas', 'agendamentos', 'servicos', 'assinantes', 'cancelamentos', 'equipe', ...(PAGINAS.some((p) => p.comissoes) ? ['comissoes'] : [])]).filter((t) => !porTipo[t]);
       if (faltam.length) log(`  Não veio desta vez: ${faltam.join(', ')} — essas partes do painel ficam como estavam.`);
       resumo.faltaram = faltam;
       if (!tipos.length) {
