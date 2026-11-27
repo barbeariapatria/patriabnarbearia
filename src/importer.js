@@ -487,7 +487,24 @@ async function analyze(files, escolhido = {}) {
     return { k: cli.chave, nk: chaveNome(cli.nome, segredoLista), nome: cli.nome, plano: r.PLANO || null, assinatura: brDate(r['DATA ASSINATURA']), cancelamento: brDate(r['DATA DE CANCELAMENTO']), motivo: String(r.MOTIVO || '').trim() || null, usuario: String(r.USUARIO || '').trim() || null };
   }).filter((c) => c.cancelamento) : null;
 
+  // ---- gasto de cada cliente no mês (comandas e cobranças do clube), para o ticket médio de quem sumiu
+  let gastoClientes = null;
+  if (comandas.length) {
+    const seg = await ensureSecret('radar_secret');
+    const mp = new Map();
+    for (const c of comandas) {
+      if (!c.cliente || !(c.valor > 0)) continue;
+      const cli = clienteDe(c.cliente, seg);
+      if (!cli.chave) continue;
+      const g = mp.get(cli.chave) || [cli.chave, cli.nome, 0, 0, 0];
+      if (c.tipo === 'ASSINATURA') g[4] = round2(g[4] + c.valor); else { g[2]++; g[3] = round2(g[3] + c.valor); }
+      mp.set(cli.chave, g);
+    }
+    gastoClientes = [...mp.values()];
+  }
+
   return {
+    gasto_clientes: gastoClientes,
     assinantes_lista: assinantesLista, cancelamentos_lista: cancelamentosLista,
     ticket_pro: ticketPro, vendas_planos: vendasPlanos, captacao,
     comissoes, bruto_pro: brutoPro, visitas,
@@ -637,6 +654,8 @@ async function apply(plan) {
       await saveReport(q, y, m, 'comissoes', { ...plan.comissoes, lista, atualizado: new Date().toISOString() });
     }
 
+    // [código, nome, nº de comandas, valor das comandas, valor do clube] de cada cliente no mês
+    if (plan.gasto_clientes?.length && y && m) await saveReport(q, y, m, 'gasto_clientes', { lista: plan.gasto_clientes });
     // situação dos assinantes (foto do dia da importação) e cancelamentos guardados pelo mês do cancelamento
     if (plan.assinantes_lista?.length && y && m) await saveReport(q, y, m, 'assinantes_lista', { em: new Date().toISOString(), lista: plan.assinantes_lista });
     if (plan.cancelamentos_lista?.length) {

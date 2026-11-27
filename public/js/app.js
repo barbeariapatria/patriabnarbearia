@@ -1671,14 +1671,15 @@
         ${kpi({ label: 'Clientes atendidos', value: int(R.clientes_90d), foot: `nos últimos ${f.janela} dias`, ic: 'users' })}
         ${kpi({ label: 'Em risco', value: int(R.risco), foot: '31 a 60 dias sem vir', ic: 'alert', tone: 'warn' })}
         ${kpi({ label: 'Sumidos', value: int(R.sumidos), foot: `mais de 60 dias sem vir · ${int(R.sumidos_clube)} do clube (com risco)`, ic: 'x', tone: 'bad' })}
-        ${kpi({ label: 'Cancelaram o clube', value: int(R.cancelamentos), foot: `nos últimos ${f.janela} dias`, ic: 'trash', tone: 'bad' })}
+        ${kpi({ label: 'Cancelaram o clube', value: int(R.cancelamentos_reais ?? R.cancelamentos), foot: `sem contar ${int(R.cancelamentos - (R.cancelamentos_reais ?? R.cancelamentos))} trocas de plano`, ic: 'trash', tone: 'bad' })}
+        ${R.tem_gasto ? kpi({ label: 'Deixaram de entrar por mês', value: brl(R.perdido_mes_sumidos + R.perdido_mes_cancelados), foot: `sumidos ${brl(R.perdido_mes_sumidos)} · cancelados ${brl(R.perdido_mes_cancelados)} · em risco ${brl(R.risco_mes)}`, ic: 'cash', tone: 'bad' }) : ''}
         ${kpi({ label: 'Inadimplentes', value: int(R.inadimplentes), foot: R.inadimplentes_foto ? `situação de ${R.inadimplentes_foto}` : 'sem a lista de assinantes ainda', ic: 'cash', tone: 'warn' })}
       </div>
 
       <div class="card fade-in" style="margin-top:18px">
         <div class="card-h"><h3>${icon('target')} Onde está o gargalo · por barbeiro</h3></div>
         <div class="table-wrap"><table class="t">
-          <thead><tr><th>Barbeiro</th><th class="r">Clientes</th><th class="r">Voltaram</th><th class="r">Voltam com ele</th><th class="r">Em risco</th><th class="r">Sumidos</th><th class="r">Do clube</th><th class="r">Cancelaram o clube</th><th class="r">Inadimplentes</th></tr></thead>
+          <thead><tr><th>Barbeiro</th><th class="r">Clientes</th><th class="r">Voltaram</th><th class="r">Voltam com ele</th><th class="r">Em risco</th><th class="r">Sumidos</th><th class="r">Do clube</th><th class="r">Cancelaram o clube</th><th class="r">Inadimplentes</th>${R.tem_gasto ? '<th class="r">Perdeu por mês</th>' : ''}</tr></thead>
           <tbody>${B.map((b) => `<tr>
             <td><span style="display:inline-flex;align-items:center;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:11px;background:${proColor(b.professional_id)};color:#fff;border:none">${esc(initials(b.nome))}</span><b>${esc(b.nome)}</b></span></td>
             <td class="r num">${int(b.clientes_90d)}</td>
@@ -1688,7 +1689,8 @@
             <td class="r num" style="${cor('taxa_sumidos', b.taxa_sumidos)}">${int(b.sumidos)}<div class="muted" style="font-size:11px">${pct(b.taxa_sumidos)} dos clientes</div></td>
             <td class="r num">${int(b.clube_atendidos)}</td>
             <td class="r num" style="${cor('taxa_cancelamento', b.taxa_cancelamento)}">${int(b.cancelamentos)}${b.taxa_cancelamento != null ? `<div class="muted" style="font-size:11px">${pct(b.taxa_cancelamento)} do clube dele</div>` : ''}</td>
-            <td class="r num" style="${cor('inadimplentes', b.inadimplentes)}">${int(b.inadimplentes)}</td></tr>`).join('')}</tbody>
+            <td class="r num" style="${cor('inadimplentes', b.inadimplentes)}">${int(b.inadimplentes)}</td>
+            ${R.tem_gasto ? `<td class="r num"><b>${brl(b.perdido_mes_total)}</b><div class="muted" style="font-size:11px">+ ${brl(b.risco_mes)} em risco</div></td>` : ''}</tr>`).join('')}</tbody>
         </table></div>
         <p class="muted" style="font-size:12px;margin:10px 0 0">Em vermelho o pior de cada coluna; em verde o melhor. Voltaram = clientes atendidos por ele no período que vieram de novo. Voltam com ele = das voltas, quantas foram com ele. Sumidos, cancelamentos e inadimplentes contam para o barbeiro que atendeu o cliente por último.</p>
       </div>
@@ -1714,10 +1716,11 @@
           <button class="btn btn-sm" data-csv>${icon('download')} CSV</button></div>
         <div data-corpo></div></div>`).join('')}`;
     $$('[data-dias]', view).forEach((b) => b.onclick = () => { fidDias = Number(b.dataset.dias); route(); });
+    const v = (x) => (x == null ? '—' : brl(x));
     const defs = {
-      sumidos: [f.sumidos, ['Cliente', 'Clube', 'Último barbeiro', 'Última visita', 'Sem vir há', 'Vinha a cada', 'Visitas', 'Situação'], (c) => [c.nome, c.clube ? 'sim' : 'não', c.ultimo_barbeiro, dataCurta(c.ultima), `${c.dias_sem_vir} dias`, c.intervalo_medio ? `${c.intervalo_medio} dias` : '—', c.visitas, c.situacao === 'sumido' ? 'Sumido' : 'Em risco']],
-      cancel: [f.cancelamentos, ['Cliente', 'Plano', 'Cancelou em', 'Ficou no clube', 'Motivo', 'Último barbeiro', 'Última visita', 'Sem vir ao cancelar'], (c) => [c.nome, c.plano, dataCurta(c.cancelamento), c.meses_de_clube == null ? '—' : `${c.meses_de_clube} meses`, c.motivo, c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir_ao_cancelar == null ? '—' : `${c.dias_sem_vir_ao_cancelar} dias`]],
-      inad: [f.inadimplentes, ['Cliente', 'Plano', 'Status', 'Assinante desde', 'Último barbeiro', 'Última visita', 'Sem vir há'], (c) => [c.nome, c.plano, c.status, dataCurta(c.assinante_desde), c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir == null ? '—' : `${c.dias_sem_vir} dias`]],
+      sumidos: [f.sumidos, ['Cliente', 'Clube', 'Último barbeiro', 'Última visita', 'Sem vir há', 'Vinha a cada', 'Visitas', 'Ticket médio', 'Gastava por mês', 'Situação'], (c) => [c.nome, c.clube ? 'sim' : 'não', c.ultimo_barbeiro, dataCurta(c.ultima), `${c.dias_sem_vir} dias`, c.intervalo_medio ? `${c.intervalo_medio} dias` : '—', c.visitas, v(c.ticket_medio), v(c.gasto_mensal), c.situacao === 'sumido' ? 'Sumido' : 'Em risco']],
+      cancel: [f.cancelamentos, ['Cliente', 'Plano', 'Cancelou em', 'Ficou no clube', 'Motivo', 'Último barbeiro', 'Última visita', 'Sem vir ao cancelar', 'Ticket médio', 'Gastava por mês'], (c) => [c.nome, c.plano, dataCurta(c.cancelamento), c.meses_de_clube == null ? '—' : `${c.meses_de_clube} meses`, c.motivo, c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir_ao_cancelar == null ? '—' : `${c.dias_sem_vir_ao_cancelar} dias`, v(c.ticket_medio), v(c.gasto_mensal)]],
+      inad: [f.inadimplentes, ['Cliente', 'Plano', 'Status', 'Assinante desde', 'Último barbeiro', 'Última visita', 'Sem vir há', 'Gastava por mês'], (c) => [c.nome, c.plano, c.status, dataCurta(c.assinante_desde), c.ultimo_barbeiro || 'Sem visita', dataCurta(c.ultima_visita), c.dias_sem_vir == null ? '—' : `${c.dias_sem_vir} dias`, v(c.gasto_mensal)]],
     };
     $$('[data-lista]', view).forEach((card) => {
       const [lista, cab, linha] = defs[card.dataset.lista];

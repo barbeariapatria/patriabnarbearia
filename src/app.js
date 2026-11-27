@@ -625,7 +625,7 @@ app.post('/api/robo/importar', robotAuth, wrap(async (req) => {
   if (!files.length) throw new Error('Nenhum arquivo recebido');
   let plan = await importer.analyze(files, { ano: req.body.ano, mes: req.body.mes });
   // robô no modo clientes: grava só as visitas do mês (Radar de clientes); o resto do painel não muda
-  if (req.body.somente === 'clientes') plan = { ano: plan.ano, mes: plan.mes, relatorios: plan.relatorios, ignorados: plan.ignorados, visitas: plan.visitas, captacao: plan.captacao, vendas_planos: plan.vendas_planos, cancelamentos_lista: plan.cancelamentos_lista, somente_visitas: true };
+  if (req.body.somente === 'clientes') plan = { ano: plan.ano, mes: plan.mes, relatorios: plan.relatorios, ignorados: plan.ignorados, visitas: plan.visitas, captacao: plan.captacao, vendas_planos: plan.vendas_planos, cancelamentos_lista: plan.cancelamentos_lista, gasto_clientes: plan.gasto_clientes, somente_visitas: true };
   const y = plan.ano; const m = plan.mes;
   const ignoradosPorSeguranca = [];
   if (y && m) {

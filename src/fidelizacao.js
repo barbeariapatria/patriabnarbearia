@@ -25,9 +25,26 @@ async function calcular({ janela = 90 } = {}) {
   // barbeiro que atendeu o cliente por último antes de uma data
   const ultimoAntes = (cli, data) => { const vs = (cli?.historico || []).filter((v) => v.d <= data); return vs.length ? vs[vs.length - 1] : null; };
 
+  // gasto de cada cliente (últimos 4 meses): ticket médio das comandas e quanto deixava por mês (com o clube)
+  const gastos = new Map(); const gastosNome = new Map();
+  for (const r of await listas('gasto_clientes', menosDias(hoje, 125))) {
+    for (const [k, nome, n, valor, clube] of r.lista) {
+      const g = gastos.get(k) || { n: 0, valor: 0, clube: 0, meses: 0 };
+      g.n += n; g.valor += valor; g.clube += clube; g.meses++;
+      gastos.set(k, g); gastosNome.set(semAcento(nome), g);
+    }
+  }
+  const gastoDe = (x) => {
+    const g = (x.k && gastos.get(x.k)) || gastosNome.get(semAcento(x.nome));
+    if (!g) return { ticket_medio: null, gasto_mensal: null };
+    return { ticket_medio: g.n ? round2(g.valor / g.n) : null, gasto_mensal: round2((g.valor + g.clube) / Math.max(1, g.meses)) };
+  };
+  const temGasto = gastos.size > 0;
+
   const pros = new Map();
   const pegar = (id, nome) => {
-    if (!pros.has(id)) pros.set(id, { professional_id: id, nome, clientes_90d: 0, voltaram: 0, retornos: 0, retornos_mesmo: 0, sumidos: 0, risco: 0, clube_atendidos: 0, cancelamentos: 0, inadimplentes: 0 });
+    if (!pros.has(id)) pros.set(id, { professional_id: id, nome, clientes_90d: 0, voltaram: 0, retornos: 0, retornos_mesmo: 0, sumidos: 0, risco: 0, clube_atendidos: 0, cancelamentos: 0, inadimplentes: 0,
+      perdido_mes_sumidos: 0, risco_mes: 0, perdido_mes_cancelados: 0, inadimplente_mes: 0 });
     return pros.get(id);
   };
 
@@ -39,7 +56,9 @@ async function calcular({ janela = 90 } = {}) {
     const ult = c.historico[c.historico.length - 1];
     const p = pegar(ult.p, ult.nome);
     if (c.dias_sem_vir > 30) {
-      sumidos.push({ nome: c.nome, clube: c.clube, ultimo_barbeiro: ult.nome, ultimo_barbeiro_id: ult.p, ultima: c.ultima, dias_sem_vir: c.dias_sem_vir, visitas: c.visitas, intervalo_medio: c.intervalo_medio, situacao: c.dias_sem_vir > 60 ? 'sumido' : 'risco', origem: c.origem || null });
+      const g = gastoDe(c);
+      if (c.dias_sem_vir > 60) p.perdido_mes_sumidos += g.gasto_mensal || 0; else p.risco_mes += g.gasto_mensal || 0;
+      sumidos.push({ ...g, nome: c.nome, clube: c.clube, ultimo_barbeiro: ult.nome, ultimo_barbeiro_id: ult.p, ultima: c.ultima, dias_sem_vir: c.dias_sem_vir, visitas: c.visitas, intervalo_medio: c.intervalo_medio, situacao: c.dias_sem_vir > 60 ? 'sumido' : 'risco', origem: c.origem || null });
       if (c.dias_sem_vir > 60) p.sumidos++; else p.risco++;
     }
   }
@@ -69,8 +88,10 @@ async function calcular({ janela = 90 } = {}) {
       if (x.cancelamento < de || x.cancelamento > hoje) continue;
       const cli = achar(x);
       const ult = ultimoAntes(cli, x.cancelamento);
-      if (ult) pegar(ult.p, ult.nome).cancelamentos++;
-      cancelamentos.push({
+      const g = gastoDe(x.k ? x : cli || x);
+      const troca = /UPGRADE|DOWNGRADE/i.test(x.motivo || '');
+      if (ult && !troca) { pegar(ult.p, ult.nome).cancelamentos++; pegar(ult.p, ult.nome).perdido_mes_cancelados += g.gasto_mensal || 0; }
+      cancelamentos.push({ ...g, troca_de_plano: troca,
         nome: x.nome, plano: x.plano, motivo: x.motivo || 'Não informado', cancelamento: x.cancelamento, assinatura: x.assinatura,
         meses_de_clube: x.assinatura ? Math.max(0, Math.round(dias(x.assinatura, x.cancelamento) / 30.4)) : null,
         ultimo_barbeiro: ult?.nome || null, ultimo_barbeiro_id: ult?.p || null, ultima_visita: ult?.d || null,
@@ -88,8 +109,9 @@ async function calcular({ janela = 90 } = {}) {
     if (!x.status || x.status === 'EM DIA') continue;
     const cli = achar(x);
     const ult = cli?.historico?.length ? cli.historico[cli.historico.length - 1] : null;
-    if (ult) pegar(ult.p, ult.nome).inadimplentes++;
-    inadimplentes.push({ nome: x.nome, plano: x.plano, status: x.status, assinante_desde: x.criado, ultimo_barbeiro: ult?.nome || null, ultimo_barbeiro_id: ult?.p || null, ultima_visita: ult?.d || null, dias_sem_vir: ult ? dias(ult.d, hoje) : null, veio_nos_90d: !!ult && ult.d >= de });
+    const g = gastoDe(x);
+    if (ult) { pegar(ult.p, ult.nome).inadimplentes++; pegar(ult.p, ult.nome).inadimplente_mes += g.gasto_mensal || 0; }
+    inadimplentes.push({ ...g, nome: x.nome, plano: x.plano, status: x.status, assinante_desde: x.criado, ultimo_barbeiro: ult?.nome || null, ultimo_barbeiro_id: ult?.p || null, ultima_visita: ult?.d || null, dias_sem_vir: ult ? dias(ult.d, hoje) : null, veio_nos_90d: !!ult && ult.d >= de });
   }
   inadimplentes.sort((a, b) => (b.dias_sem_vir ?? 9999) - (a.dias_sem_vir ?? 9999));
 
@@ -100,6 +122,8 @@ async function calcular({ janela = 90 } = {}) {
     fidelidade: p.retornos ? round2((p.retornos_mesmo / p.retornos) * 100) : null,
     taxa_sumidos: p.clientes_90d ? round2((p.sumidos / p.clientes_90d) * 100) : 0,
     taxa_cancelamento: p.clube_atendidos ? round2((p.cancelamentos / p.clube_atendidos) * 100) : null,
+    perdido_mes_sumidos: round2(p.perdido_mes_sumidos), risco_mes: round2(p.risco_mes), perdido_mes_cancelados: round2(p.perdido_mes_cancelados), inadimplente_mes: round2(p.inadimplente_mes),
+    perdido_mes_total: round2(p.perdido_mes_sumidos + p.perdido_mes_cancelados),
   })).sort((a, b) => b.clientes_90d - a.clientes_90d);
 
   return {
@@ -111,10 +135,15 @@ async function calcular({ janela = 90 } = {}) {
       cancelamentos: cancelamentos.length, inadimplentes: inadimplentes.length,
       inadimplentes_foto: foto ? `${String(foto.mes).padStart(2, '0')}/${foto.ano}` : null,
       cancelamentos_sem_visita: cancelamentos.filter((c) => !c.ultimo_barbeiro).length,
+      cancelamentos_reais: cancelamentos.filter((c) => !c.troca_de_plano).length, tem_gasto: temGasto,
+      perdido_mes_sumidos: round2(sumidos.filter((x) => x.situacao === 'sumido').reduce((t, x) => t + (x.gasto_mensal || 0), 0)),
+      risco_mes: round2(sumidos.filter((x) => x.situacao === 'risco').reduce((t, x) => t + (x.gasto_mensal || 0), 0)),
+      perdido_mes_cancelados: round2(cancelamentos.filter((c) => !c.troca_de_plano).reduce((t, x) => t + (x.gasto_mensal || 0), 0)),
+      inadimplente_mes: round2(inadimplentes.reduce((t, x) => t + (x.gasto_mensal || 0), 0)),
     },
     barbeiros, sumidos, cancelamentos, inadimplentes,
     motivos: conta(cancelamentos, (c) => c.motivo),
-    cancel_por_barbeiro: conta(cancelamentos, (c) => c.ultimo_barbeiro),
+    cancel_por_barbeiro: conta(cancelamentos.filter((c) => !c.troca_de_plano), (c) => c.ultimo_barbeiro),
     inad_por_barbeiro: conta(inadimplentes, (c) => c.ultimo_barbeiro),
   };
 }
