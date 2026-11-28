@@ -1,9 +1,11 @@
 const { db, getAllSettings } = require('./db');
+const clubeAnual = require('./clubeAnual');
 
 const WEEKDAYS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 // "bar" é faturamento da barbearia, mas nunca dos profissionais (não entra em comissão)
-const FIELDS = ['servicos', 'produtos', 'novas_assinaturas', 'sva', 'recorrencia', 'bar'];
+// "anual" = clube anual lançado à mão (Clube anual); não fica em daily_revenue, é somado na leitura
+const FIELDS = ['servicos', 'produtos', 'novas_assinaturas', 'sva', 'recorrencia', 'bar', 'anual'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
@@ -30,7 +32,9 @@ function isWorkingDay(y, m, d, settings) {
 async function getMonthDays(y, m, settings) {
   settings = settings || (await getAllSettings());
   const rows = await db.all('SELECT * FROM daily_revenue WHERE date >= ? AND date <= ?', iso(y, m, 1), iso(y, m, daysInMonth(y, m)));
-  const byDate = Object.fromEntries(rows.map((r) => [r.date, r]));
+  const anual = await clubeAnual.porDia(iso(y, m, 1), iso(y, m, daysInMonth(y, m)));
+  const byDate = Object.fromEntries(rows.map((r) => [r.date, { ...r, anual: anual[r.date] || 0 }]));
+  for (const [d, v] of Object.entries(anual)) if (!byDate[d]) byDate[d] = { anual: v, status: 'REALIZADO' };
   const out = [];
   for (let d = 1; d <= daysInMonth(y, m); d++) {
     const date = iso(y, m, d);
@@ -174,6 +178,9 @@ async function proYear(y) {
     SELECT CAST(substr(date, 6, 2) AS INTEGER) AS mes, SUM(servicos + produtos + novas_assinaturas + sva + recorrencia + bar) AS total
     FROM daily_revenue WHERE substr(date, 1, 4) = ? GROUP BY mes`, String(y));
   for (const d of daily) months[d.mes - 1].faturamento_unidade = round2(d.total);
+  for (const [d, v] of Object.entries(await clubeAnual.porDia(`${y}-01-01`, `${y}-12-31`))) {
+    const mo = months[Number(d.slice(5, 7)) - 1]; mo.faturamento_unidade = round2((mo.faturamento_unidade || 0) + v);
+  }
   return { ano: y, meses: months };
 }
 
@@ -200,14 +207,17 @@ function eachDay(de, ate, fn) {
 async function sumRange(de, ate) {
   const r = await db.get(`SELECT COALESCE(SUM(servicos + produtos + novas_assinaturas + sva + recorrencia + bar), 0) AS total
     FROM daily_revenue WHERE date >= ? AND date <= ?`, de, ate);
-  return round2(Number(r?.total || 0));
+  const anual = Object.values(await clubeAnual.porDia(de, ate)).reduce((a, b) => a + b, 0);
+  return round2(Number(r?.total || 0) + anual);
 }
 
 async function rangeReport(deIn, ateIn) {
   const { de, ate, dias: span } = parseRange(deIn, ateIn);
   const settings = await getAllSettings();
   const rows = await db.all('SELECT * FROM daily_revenue WHERE date >= ? AND date <= ? ORDER BY date', de, ate);
-  const byDate = Object.fromEntries(rows.map((r) => [r.date, r]));
+  const anualRange = await clubeAnual.porDia(de, ate);
+  const byDate = Object.fromEntries(rows.map((r) => [r.date, { ...r, anual: anualRange[r.date] || 0 }]));
+  for (const [d, v] of Object.entries(anualRange)) if (!byDate[d]) byDate[d] = { anual: v, status: 'REALIZADO' };
   const hoje = todayIso();
   const days = [];
   eachDay(de, ate, (y, m, d) => {

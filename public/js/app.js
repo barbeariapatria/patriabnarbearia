@@ -33,6 +33,7 @@
     { key: 'sva', label: 'SVA', color: '--s4' },
     { key: 'recorrencia', label: 'Recorrência', color: '--s5' },
     { key: 'bar', label: 'Bar', color: '--s6' },
+    { key: 'anual', label: 'Clube anual', color: '--s7', manual: true },
   ];
 
   const ICONS = {
@@ -285,6 +286,7 @@
     { path: 'clientes', label: 'Radar de clientes', icon: 'eye', title: 'Radar de clientes' },
     { path: 'pacotes', label: 'Pacotes e cosméticos', icon: 'bag', title: 'Venda de pacotes e cosméticos', month: true },
     { group: 'Administração', admin: true },
+    { path: 'admin/clube-anual', label: 'Clube anual', icon: 'star', title: 'Clube anual: vendas lançadas à mão', month: true, admin: true },
     { path: 'admin/fidelizacao', label: 'Fidelização', icon: 'eye', title: 'Fidelização: sumidos, cancelamentos e inadimplentes', admin: true },
     { path: 'admin/importar', label: 'Importar CashBarber', icon: 'download', title: 'Importar relatórios do CashBarber', admin: true },
     { path: 'admin/dados', label: 'Dados do mês', icon: 'db', title: 'Dados do mês', month: true, admin: true },
@@ -870,7 +872,7 @@
     $('#pageSub').textContent = admin ? 'Clique nos valores para editar manualmente · salva automaticamente' : 'Somente leitura';
     view.innerHTML = `${ranged ? '' : '<div id="previaBox"></div>'}
       <div class="grid g-auto">
-        ${SERIES.map((s) => `<div class="card kpi fade-in"><div class="top"><div class="ico" style="background:${hexA(cssVar(s.color), 0.16)};color:${cssVar(s.color)}">${icon(s.key === 'produtos' ? 'bag' : s.key === 'servicos' ? 'scissors' : s.key === 'sva' ? 'spark' : s.key === 'recorrencia' ? 'refresh' : s.key === 'bar' ? 'cash' : 'ticket')}</div>${s.label}</div><div class="v num">${brl(d.totais[s.key])}</div><div class="foot">${d.totais.total ? pct((d.totais[s.key] / d.totais.total) * 100) : '0%'} do total</div></div>`).join('')}
+        ${SERIES.map((s) => `<div class="card kpi fade-in"><div class="top"><div class="ico" style="background:${hexA(cssVar(s.color), 0.16)};color:${cssVar(s.color)}">${icon(s.key === 'produtos' ? 'bag' : s.key === 'servicos' ? 'scissors' : s.key === 'sva' ? 'spark' : s.key === 'recorrencia' ? 'refresh' : s.key === 'bar' ? 'cash' : s.key === 'anual' ? 'star' : 'ticket')}</div>${s.label}</div><div class="v num">${brl(d.totais[s.key])}</div><div class="foot">${d.totais.total ? pct((d.totais[s.key] / d.totais.total) * 100) : '0%'} do total</div></div>`).join('')}
         ${kpi({ label: 'Faturamento total', value: brl(d.totais.total), foot: ranged ? `${d.dias_no_periodo} dias · média ${brl(d.media_diaria)}/dia` : `Meta ${brl(d.mensal.meta)} · ${pct(d.mensal.percentual)}`, ic: 'cash', tone: 'accent' })}
       </div>
       <div class="card fade-in">
@@ -882,7 +884,7 @@
             <tbody>${d.dias.map((x, i) => `${monthBreaks && i > 0 && x.dia === 1 ? subtotal(d.por_mes.find((mo) => mo.ano === d.dias[i - 1].ano && mo.mes === d.dias[i - 1].mes)) : ''}
               <tr class="${x.util ? '' : 'off'} ${x.date === todayIso ? 'today' : ''}" data-date="${x.date}">
                 <td class="num"><b>${dayLabel(x.date)}</b></td><td>${x.dia_semana}${x.util ? '' : ' <span class="badge neutral" style="font-size:10.5px">não útil</span>'}</td>
-                ${SERIES.map((s) => `<td class="r num">${admin ? `<input class="cell num" data-k="${s.key}" value="${num2(x[s.key])}" placeholder="0,00" inputmode="decimal" aria-label="${s.label} ${fmtDate(x.date)}">` : brl(x[s.key])}</td>`).join('')}
+                ${SERIES.map((s) => `<td class="r num">${s.manual ? `<span data-anual="${x[s.key] || 0}">${x[s.key] ? brl(x[s.key]) : '—'}</span>` : admin ? `<input class="cell num" data-k="${s.key}" value="${num2(x[s.key])}" placeholder="0,00" inputmode="decimal" aria-label="${s.label} ${fmtDate(x.date)}">` : brl(x[s.key])}</td>`).join('')}
                 <td>${admin ? `<select class="input input-sm" data-k="status" style="width:auto">${['PREVISTO', 'REALIZADO', ...(x.status === 'DEMO' ? ['DEMO'] : [])].map((st) => `<option ${st === x.status ? 'selected' : ''}>${st}</option>`).join('')}</select>` : `<span class="status ${x.status}">${x.status}</span>`}</td>
                 <td class="r num"><b data-total>${brl(x.total)}</b></td>
               </tr>`).join('')}
@@ -905,7 +907,7 @@
       if (body.status === 'DEMO') body.status = 'REALIZADO';
       try {
         await api(`/api/admin/diario/${tr.dataset.date}`, { method: 'PUT', body });
-        const total = SERIES.reduce((s, x) => s + parseBR(body[x.key]), 0);
+        const total = SERIES.filter((x) => !x.manual).reduce((s, x) => s + parseBR(body[x.key]), 0) + (Number($('[data-anual]', tr)?.dataset.anual) || 0);
         $('[data-total]', tr).textContent = brl(total);
         toast(`Dia ${fmtDate(tr.dataset.date)} salvo`);
       } catch (e) { toast(e.message, 'err'); }
@@ -1649,6 +1651,66 @@
           <div>${C.itens.length ? `<h4 style="font-size:13.5px;margin:0 0 8px">Produtos vendidos</h4><div class="table-wrap" style="max-height:420px;overflow:auto"><table class="t"><thead><tr><th>Produto</th><th class="r">Qtd.</th><th class="r">Valor</th></tr></thead><tbody>${C.itens.map((i) => `<tr><td>${esc(i.nome)}</td><td class="r num">${int(i.quantidade)}</td><td class="r num">${brl(i.valor)}</td></tr>`).join('')}</tbody></table></div>
             ${C.bar != null ? `<p class="muted" style="font-size:12px;margin:10px 0 0">Bar no mês: ${brl(C.bar)} (fica fora dos cosméticos e da comissão).</p>` : ''}` : d.restrito ? '' : '<p class="muted">A lista de produtos chega na próxima atualização do robô.</p>'}</div>
         </div></div>`;
+  }
+
+  // ============================================================ Clube anual (lançamento manual)
+  async function viewClubeAnual(view) {
+    const d = await api(`/api/admin/clube-anual?ano=${state.y}&mes=${state.m}`);
+    $('#pageSub').textContent = 'O CashBarber não registra o clube anual: lance cada venda aqui. Entra no faturamento do dia, na meta do mês e nas assinaturas de quem vendeu';
+    const hoje = todayIsoLocal();
+    const mesAtual = `${state.y}-${String(state.m).padStart(2, '0')}`;
+    const dataPadrao = hoje.slice(0, 7) === mesAtual ? hoje : `${mesAtual}-01`;
+    const vendedores = state.pros.filter((p) => p.active);
+    const nomeVend = (id) => state.pros.find((p) => p.id === id)?.name || 'Sem vendedor';
+    const porVend = {};
+    for (const v of d.lista) porVend[nomeVend(v.professional_id)] = (porVend[nomeVend(v.professional_id)] || 0) + 1;
+    view.innerHTML = `
+      <div class="grid g-auto">
+        ${kpi({ label: 'Clubes anuais vendidos', value: int(d.lista.length), foot: `${d.mes_nome} ${d.ano}`, ic: 'star' })}
+        ${kpi({ label: 'Faturamento do clube anual', value: brl(d.total), foot: 'já somado no faturamento e na meta', ic: 'cash', tone: 'accent' })}
+        ${kpi({ label: 'Ticket médio', value: brl(d.lista.length ? d.total / d.lista.length : 0), foot: 'valor médio de cada venda', ic: 'ticket' })}
+      </div>
+      <div class="card fade-in" style="margin-top:18px">
+        <div class="card-h"><h3>${icon('plus')} Lançar venda do clube anual</h3></div>
+        <form id="caForm"><div class="form-grid g3">
+          <div class="field"><label>Data da venda</label><input class="input" type="date" name="data" value="${dataPadrao}" required></div>
+          <div class="field"><label>Valor de cada venda (R$)</label><input class="input num" name="valor" inputmode="decimal" placeholder="0,00" required></div>
+          <div class="field"><label>Quantidade de vendas iguais</label><input class="input num" name="quantidade" inputmode="numeric" value="1"></div>
+          <div class="field"><label>Cliente</label><input class="input" name="cliente" maxlength="120" placeholder="Nome do cliente (opcional)"></div>
+          <div class="field"><label>Plano</label><input class="input" name="plano" maxlength="80" value="Clube anual"></div>
+          <div class="field"><label>Forma de pagamento</label><select class="input" name="pagamento"><option value="">—</option>${['Pix', 'Cartão de crédito', 'Cartão de débito', 'Dinheiro', 'Link de pagamento'].map((x) => `<option>${x}</option>`).join('')}</select></div>
+          <div class="field"><label>Quem vendeu</label><select class="input" name="professional_id"><option value="">Sem vendedor (recepção)</option>${vendedores.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+          <div class="field" style="grid-column:span 2"><label>Observação</label><input class="input" name="obs" maxlength="200" placeholder="Ex.: Black Friday"></div>
+        </div>
+        <p class="muted" style="font-size:12.5px;margin:6px 0 12px">O valor inteiro entra no dia da venda. Com "Quem vendeu" preenchido, cada venda conta como assinatura vendida na meta individual do barbeiro.</p>
+        <button class="btn btn-primary" type="submit">${icon('check')} Lançar</button></form>
+      </div>
+      <div class="card fade-in" style="margin-top:18px">
+        <div class="card-h"><h3>Vendas de ${d.mes_nome} ${d.ano}</h3><div class="grow"></div>${Object.keys(porVend).length ? `<div class="chips">${Object.entries(porVend).map(([n, q]) => `<span class="chip">${esc(n)} · ${q}</span>`).join('')}</div>` : ''}</div>
+        ${d.lista.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Data</th><th>Cliente</th><th>Plano</th><th>Pagamento</th><th>Vendedor</th><th>Obs.</th><th class="r">Valor</th><th></th></tr></thead>
+          <tbody>${d.lista.map((v) => `<tr><td class="num">${fmtDate(v.data)}</td><td>${esc(v.cliente || '—')}</td><td>${esc(v.plano)}</td><td>${esc(v.pagamento || '—')}</td>
+            <td>${esc(nomeVend(v.professional_id))}</td><td style="font-size:12.5px">${esc(v.obs || '')}</td><td class="r num"><b>${brl(v.valor)}</b></td>
+            <td class="r"><button class="btn btn-sm btn-danger" data-apagar="${v.id}" title="Apagar">${icon('trash')}</button></td></tr>`).join('')}</tbody>
+          <tfoot><tr><td colspan="6"><b>Total</b></td><td class="r num"><b>${brl(d.total)}</b></td><td></td></tr></tfoot></table></div>`
+          : emptyState(`Nenhuma venda em ${d.mes_nome}`, 'Lance as vendas do clube anual no formulário acima.')}
+      </div>`;
+    $('#caForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      body.valor = parseBR(body.valor); body.quantidade = parseBR(body.quantidade) || 1;
+      const btn = $('button[type="submit"]', e.target); btn.disabled = true;
+      try {
+        const r = await api('/api/admin/clube-anual', { method: 'POST', body });
+        toast(`${r.itens.length > 1 ? `${r.itens.length} vendas lançadas` : 'Venda lançada'}: ${brl(body.valor * r.itens.length)}`);
+        const [yy, mm] = body.data.split('-').map(Number);
+        state.y = yy; state.m = mm;
+        route();
+      } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+    };
+    $$('[data-apagar]', view).forEach((b) => b.addEventListener('click', async () => {
+      if (!(await confirmDialog('Apagar esta venda do clube anual? O valor sai do faturamento.', { ok: 'Apagar' }))) return;
+      try { await api(`/api/admin/clube-anual/${b.dataset.apagar}?ano=${state.y}&mes=${state.m}`, { method: 'DELETE' }); toast('Venda apagada'); route(); } catch (err) { toast(err.message, 'err'); }
+    }));
   }
 
   // ============================================================ Fidelização (onde está o gargalo)
@@ -2456,6 +2518,7 @@
     comissoes: viewComissoes,
     clientes: viewRadar,
     'admin/fidelizacao': viewFidelizacao,
+    'admin/clube-anual': viewClubeAnual,
     pacotes: viewPacotes,
     'admin/lancamentos': viewAdminLanc,
     'admin/equipe': viewAdminTeam,

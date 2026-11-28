@@ -14,6 +14,7 @@ const radar = require('./radar');
 const pacotes = require('./pacotes');
 const previa = require('./previa');
 const fidelizacao = require('./fidelizacao');
+const clubeAnual = require('./clubeAnual');
 const { normalize } = require('./team');
 
 // Prepara o banco uma vez por instância (em serverless, a cada "cold start")
@@ -218,6 +219,26 @@ app.get('/api/previa', auth.requireAuth, needPros, wrap(async (req) => {
 }));
 // ---------------------------------------------------------------- Fidelização (só o dono: tem nomes de clientes de todos)
 app.get('/api/fidelizacao', auth.requireAdmin, wrap(async (req) => fidelizacao.calcular({ janela: Math.min(180, Math.max(30, Number(req.query.dias) || 90)) })));
+// ---------------------------------------------------------------- Clube anual (lançamento manual)
+app.get('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
+  const { y, m } = ym(req.query);
+  const lista = (await clubeAnual.listar(y, m)).sort((a, b) => b.data.localeCompare(a.data) || b.criado_em.localeCompare(a.criado_em));
+  return { ano: y, mes: m, mes_nome: metrics.MONTHS[m - 1], lista, total: metrics.round2(lista.reduce((t, v) => t + v.valor, 0)) };
+}));
+app.post('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
+  const b = req.body || {};
+  if (b.professional_id && !(await db.get('SELECT id FROM professionals WHERE id = ?', Number(b.professional_id)))) throw new Error('Profissional não encontrado');
+  const qtd = Math.min(50, Math.max(1, Math.round(Number(b.quantidade) || 1)));
+  const itens = [];
+  for (let i = 0; i < qtd; i++) itens.push(await clubeAnual.adicionar({ ...b, valor: webhook.toNumber(b.valor) }));
+  await webhook.notifyOutgoing('lancamento_manual');
+  return { ok: true, itens };
+}));
+app.delete('/api/admin/clube-anual/:id', auth.requireAdmin, wrap(async (req) => {
+  const { y, m } = ym(req.query);
+  await clubeAnual.remover(y, m, req.params.id);
+  return { ok: true };
+}));
 // ---------------------------------------------------------------- Metas individuais
 // Barbeiro com "só os próprios números" vê só a dele; o painel de cada um atualiza com o robô (20h)
 app.get('/api/metas-individuais', auth.requireAuth, needPros, wrap(async (req) => {
@@ -595,7 +616,8 @@ app.delete('/api/admin/mes', auth.requireAdmin, wrap(async (req) => {
   await tx(async (q) => {
     if (partes.includes('diario')) await q.run('DELETE FROM daily_revenue WHERE date >= ? AND date <= ?', metrics.iso(y, m, 1), metrics.iso(y, m, last));
     if (partes.includes('profissionais')) await q.run('DELETE FROM professional_monthly WHERE year = ? AND month = ?', y, m);
-    if (partes.includes('relatorios')) await q.run('DELETE FROM monthly_reports WHERE year = ? AND month = ?', y, m);
+    // o clube anual é lançado à mão: só sai apagando cada venda na aba Clube anual
+    if (partes.includes('relatorios')) await q.run("DELETE FROM monthly_reports WHERE year = ? AND month = ? AND kind <> 'clube_anual'", y, m);
   });
   return { ok: true };
 }));

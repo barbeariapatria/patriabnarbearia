@@ -1,10 +1,16 @@
 // Venda de pacotes/planos do clube (relatório "Vendas por origem" do CashBarber): o que foi vendido, por quanto e por quem
 const { db } = require('./db');
 const { round2, MONTHS, daysInMonth } = require('./metrics');
+const clubeAnual = require('./clubeAnual');
 
 async function lista(y, m) {
   const row = await db.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'vendas_planos'", y, m);
-  try { return row ? (typeof row.data === 'string' ? JSON.parse(row.data) : row.data)?.lista || [] : null; } catch { return null; }
+  let l = null; try { l = row ? (typeof row.data === 'string' ? JSON.parse(row.data) : row.data)?.lista || [] : null; } catch {}
+  // vendas do clube anual lançadas à mão entram junto (o CashBarber não tem)
+  const anual = await clubeAnual.listar(y, m);
+  if (!anual.length) return l;
+  const nomes = Object.fromEntries((await db.all('SELECT id, name FROM professionals')).map((p) => [p.id, p.name]));
+  return [...(l || []), ...anual.map((v) => ({ vendedor: v.professional_id ? nomes[v.professional_id] || null : null, professional_id: v.professional_id, cliente: v.cliente, plano: v.plano, valor: v.valor, data: v.data, anual: true }))];
 }
 
 async function calcular(y, m, { professionalId = null } = {}) {
