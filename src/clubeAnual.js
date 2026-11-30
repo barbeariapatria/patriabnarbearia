@@ -1,5 +1,5 @@
 // Clube anual: vendas lançadas à mão (o CashBarber não registra). Cada venda entra no faturamento do dia
-// (série "Clube anual"), na meta do mês e, com o vendedor marcado, nas assinaturas vendidas pelo barbeiro.
+// (série "Clube anual") e na meta da barbearia daquele mês; não conta para nenhum barbeiro (não se repete em 12 meses).
 // Fica guardado à parte: as importações do robô não apagam.
 const crypto = require('node:crypto');
 const { db } = require('./db');
@@ -37,7 +37,7 @@ async function adicionar(v) {
   const item = {
     id: crypto.randomUUID(), data: v.data, cliente: String(v.cliente || '').trim().slice(0, 120) || null,
     plano: String(v.plano || 'Clube anual').trim().slice(0, 80), valor, pagamento: String(v.pagamento || '').trim().slice(0, 40) || null,
-    professional_id: v.professional_id ? Number(v.professional_id) : null, obs: String(v.obs || '').trim().slice(0, 200) || null, criado_em: new Date().toISOString(),
+    professional_id: null, obs: String(v.obs || '').trim().slice(0, 200) || null, criado_em: new Date().toISOString(),
   };
   lista.push(item);
   await gravar(y, m, lista);

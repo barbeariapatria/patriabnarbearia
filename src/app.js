@@ -227,7 +227,6 @@ app.get('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
 }));
 app.post('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
   const b = req.body || {};
-  if (b.professional_id && !(await db.get('SELECT id FROM professionals WHERE id = ?', Number(b.professional_id)))) throw new Error('Profissional não encontrado');
   const qtd = Math.min(50, Math.max(1, Math.round(Number(b.quantidade) || 1)));
   const itens = [];
   for (let i = 0; i < qtd; i++) itens.push(await clubeAnual.adicionar({ ...b, valor: webhook.toNumber(b.valor) }));

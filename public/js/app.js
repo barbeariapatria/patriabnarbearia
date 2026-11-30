@@ -1656,14 +1656,10 @@
   // ============================================================ Clube anual (lançamento manual)
   async function viewClubeAnual(view) {
     const d = await api(`/api/admin/clube-anual?ano=${state.y}&mes=${state.m}`);
-    $('#pageSub').textContent = 'O CashBarber não registra o clube anual: lance cada venda aqui. Entra no faturamento do dia, na meta do mês e nas assinaturas de quem vendeu';
+    $('#pageSub').textContent = 'O CashBarber não registra o clube anual: lance cada venda aqui. Entra só no faturamento do mês da venda (como os pacotes), sem contar para nenhum barbeiro';
     const hoje = todayIsoLocal();
     const mesAtual = `${state.y}-${String(state.m).padStart(2, '0')}`;
     const dataPadrao = hoje.slice(0, 7) === mesAtual ? hoje : `${mesAtual}-01`;
-    const vendedores = state.pros.filter((p) => p.active);
-    const nomeVend = (id) => state.pros.find((p) => p.id === id)?.name || 'Sem vendedor';
-    const porVend = {};
-    for (const v of d.lista) porVend[nomeVend(v.professional_id)] = (porVend[nomeVend(v.professional_id)] || 0) + 1;
     view.innerHTML = `
       <div class="grid g-auto">
         ${kpi({ label: 'Clubes anuais vendidos', value: int(d.lista.length), foot: `${d.mes_nome} ${d.ano}`, ic: 'star' })}
@@ -1679,19 +1675,18 @@
           <div class="field"><label>Cliente</label><input class="input" name="cliente" maxlength="120" placeholder="Nome do cliente (opcional)"></div>
           <div class="field"><label>Plano</label><input class="input" name="plano" maxlength="80" value="Clube anual"></div>
           <div class="field"><label>Forma de pagamento</label><select class="input" name="pagamento"><option value="">—</option>${['Pix', 'Cartão de crédito', 'Cartão de débito', 'Dinheiro', 'Link de pagamento'].map((x) => `<option>${x}</option>`).join('')}</select></div>
-          <div class="field"><label>Quem vendeu</label><select class="input" name="professional_id"><option value="">Sem vendedor (recepção)</option>${vendedores.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
-          <div class="field" style="grid-column:span 2"><label>Observação</label><input class="input" name="obs" maxlength="200" placeholder="Ex.: Black Friday"></div>
+          <div class="field" style="grid-column:span 3"><label>Observação</label><input class="input" name="obs" maxlength="200" placeholder="Ex.: Black Friday"></div>
         </div>
-        <p class="muted" style="font-size:12.5px;margin:6px 0 12px">O valor inteiro entra no dia da venda. Com "Quem vendeu" preenchido, cada venda conta como assinatura vendida na meta individual do barbeiro.</p>
+        <p class="muted" style="font-size:12.5px;margin:6px 0 12px">O valor inteiro entra no faturamento do dia da venda e na meta da barbearia daquele mês. Não conta para nenhum barbeiro (meta individual, comissão ou assinaturas vendidas), porque esse valor não se repete nos próximos 12 meses.</p>
         <button class="btn btn-primary" type="submit">${icon('check')} Lançar</button></form>
       </div>
       <div class="card fade-in" style="margin-top:18px">
-        <div class="card-h"><h3>Vendas de ${d.mes_nome} ${d.ano}</h3><div class="grow"></div>${Object.keys(porVend).length ? `<div class="chips">${Object.entries(porVend).map(([n, q]) => `<span class="chip">${esc(n)} · ${q}</span>`).join('')}</div>` : ''}</div>
-        ${d.lista.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Data</th><th>Cliente</th><th>Plano</th><th>Pagamento</th><th>Vendedor</th><th>Obs.</th><th class="r">Valor</th><th></th></tr></thead>
+        <div class="card-h"><h3>Vendas de ${d.mes_nome} ${d.ano}</h3></div>
+        ${d.lista.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Data</th><th>Cliente</th><th>Plano</th><th>Pagamento</th><th>Obs.</th><th class="r">Valor</th><th></th></tr></thead>
           <tbody>${d.lista.map((v) => `<tr><td class="num">${fmtDate(v.data)}</td><td>${esc(v.cliente || '—')}</td><td>${esc(v.plano)}</td><td>${esc(v.pagamento || '—')}</td>
-            <td>${esc(nomeVend(v.professional_id))}</td><td style="font-size:12.5px">${esc(v.obs || '')}</td><td class="r num"><b>${brl(v.valor)}</b></td>
+            <td style="font-size:12.5px">${esc(v.obs || '')}</td><td class="r num"><b>${brl(v.valor)}</b></td>
             <td class="r"><button class="btn btn-sm btn-danger" data-apagar="${v.id}" title="Apagar">${icon('trash')}</button></td></tr>`).join('')}</tbody>
-          <tfoot><tr><td colspan="6"><b>Total</b></td><td class="r num"><b>${brl(d.total)}</b></td><td></td></tr></tfoot></table></div>`
+          <tfoot><tr><td colspan="5"><b>Total</b></td><td class="r num"><b>${brl(d.total)}</b></td><td></td></tr></tfoot></table></div>`
           : emptyState(`Nenhuma venda em ${d.mes_nome}`, 'Lance as vendas do clube anual no formulário acima.')}
       </div>`;
     $('#caForm').onsubmit = async (e) => {

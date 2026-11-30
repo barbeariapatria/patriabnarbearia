@@ -6,11 +6,11 @@ const clubeAnual = require('./clubeAnual');
 async function lista(y, m) {
   const row = await db.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'vendas_planos'", y, m);
   let l = null; try { l = row ? (typeof row.data === 'string' ? JSON.parse(row.data) : row.data)?.lista || [] : null; } catch {}
-  // vendas do clube anual lançadas à mão entram junto (o CashBarber não tem)
+  // vendas do clube anual lançadas à mão entram junto (o CashBarber não tem), mas nunca contam para um barbeiro:
+  // é faturamento só do mês da venda, que não se repete nos próximos 12 meses
   const anual = await clubeAnual.listar(y, m);
   if (!anual.length) return l;
-  const nomes = Object.fromEntries((await db.all('SELECT id, name FROM professionals')).map((p) => [p.id, p.name]));
-  return [...(l || []), ...anual.map((v) => ({ vendedor: v.professional_id ? nomes[v.professional_id] || null : null, professional_id: v.professional_id, cliente: v.cliente, plano: v.plano, valor: v.valor, data: v.data, anual: true }))];
+  return [...(l || []), ...anual.map((v) => ({ vendedor: 'Clube anual (barbearia)', professional_id: null, cliente: v.cliente, plano: v.plano, valor: v.valor, data: v.data, anual: true }))];
 }
 
 async function calcular(y, m, { professionalId = null } = {}) {
