@@ -1455,9 +1455,10 @@
         ${kpi({ label: 'Assinatura', value: brl(T.assinatura_comissao), foot: `Bruto ${brl(T.assinatura_bruto)}`, ic: 'star' })}
         ${kpi({ label: 'Produtos', value: brl(T.produtos_comissao), foot: `Bruto ${brl(T.produtos_bruto)}`, ic: 'bag' })}
       </div>
-      ${admin && d.lista.length && !d.tem_bruto ? `<div class="banner" style="margin-top:14px">${icon('alert')}<div class="grow">O bruto de Barbearia, Serviços extras e Produtos de cada barbeiro chega na próxima execução do robô. Até lá, a comissão do avulso aparece toda em Barbearia.</div></div>` : ''}
+      ${admin && d.lista.length && !d.tem_bruto ? `<div class="banner" style="margin-top:14px">${icon('alert')}<div class="grow">Sem o bruto de Barbearia, Serviços extras e Produtos de cada barbeiro neste mês, a comissão do avulso aparece toda em Barbearia.</div></div>` : ''}
       <div class="card fade-in" style="margin-top:18px">
         <div class="card-h"><h3>${d.restrito ? 'Minha comissão' : 'Comissão por profissional'}</h3><div class="grow"></div>
+          ${admin ? `<button class="btn btn-sm btn-primary" id="importarCom">${icon('download')} Importar do CashBarber</button>` : ''}
           ${admin ? `<button class="btn btn-sm" id="regras">${icon('target')} Taxas</button>` : ''}
           ${d.lista.length > 1 ? `<button class="btn btn-sm" id="pdfAll">${icon('download')} PDF de todos</button>` : ''}
           ${admin && semLinha.length ? `<button class="btn btn-sm" id="addCom">${icon('plus')} Lançar</button>` : ''}</div>
@@ -1575,6 +1576,71 @@
     $('#addCom', view)?.addEventListener('click', () => editar(null));
     $('#addCom2', view)?.addEventListener('click', () => editar(null));
     $('#regras', view)?.addEventListener('click', regras);
+    $('#importarCom', view)?.addEventListener('click', () => importarComissoes(d));
+  }
+
+  // Lê a tabela da tela Gestão → Gerar comissões do CashBarber, copiada e colada (Ctrl+A/Ctrl+C na tabela).
+  // Cada profissional tem 10 valores, nesta ordem: serviços avulsos (bruto, líquido), serviços de assinatura
+  // (bruto, líquido), produtos (bruto, líquido), bônus, vales, total bruto e total líquido.
+  const CABECALHO_COMISSAO = /^(profissional|profissionais|servi[cç]os?( avulsos?| de)?( assinaturas?)?|produtos?|b[oô]nus|vales?|total( bruto| l[ií]quido)?|a[cç][oõ]es|filial|per[ií]odo|data|selecionar todos)$/i;
+  function lerComissoesColadas(texto) {
+    const tokens = String(texto || '').replace(/\r/g, '').split(/[\n\t]+/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const valoresDe = (t) => [...t.matchAll(/-?\s*R\$\s*-?\s*[\d.]+(?:,\d{1,2})?/g)].map((m) => parseBR(m[0].replace(/\s/g, '')) * (/-\s*R\$|R\$\s*-/.test(m[0]) ? -1 : 1));
+    const linhas = []; let atual = null;
+    for (const t of tokens) {
+      const v = valoresDe(t);
+      if (v.length) { if (atual) atual.valores.push(...v); continue; }
+      if (/^(data de venc|n\/a|valor (bruto|l[ií]quido)?:?$)/i.test(t) || CABECALHO_COMISSAO.test(t) || /^[\d%.,\s/-]+$/.test(t)) continue;
+      // texto que não é valor: nome de um profissional (o 2º texto seguido sem valores é ignorado, ex.: cargo)
+      if (!atual || atual.valores.length) { atual = { nome: t, valores: [] }; linhas.push(atual); }
+    }
+    return linhas.filter((l) => l.valores.length).map((l) => {
+      const v = l.valores;
+      if (v.length < 10) return { nome: l.nome, erro: `${v.length} valores (esperava 10)` };
+      const [ab, al, sb, sl, pb, pl, bonus, vales, tb, tl] = v;
+      return { nome: l.nome, avulso_bruto: ab, avulso_liquido: al, assinatura_bruto: sb, assinatura_liquido: sl, produtos_bruto: pb, produtos_liquido: pl, bonus, vales: Math.abs(vales), total_bruto: tb, total_liquido: tl,
+        confere: Math.abs(ab + sb + pb - tb) < 1 || Math.abs(ab + sb + pb + bonus - tb) < 1 };
+    });
+  }
+  function importarComissoes(d) {
+    modal({
+      wide: true,
+      title: `Importar comissões do CashBarber · ${d.mes_nome} ${d.ano}`,
+      body: `<ol style="margin:0 0 12px 18px;padding:0;font-size:13.5px;line-height:1.6">
+          <li>No CashBarber, abra <b>Gestão → Gerar comissões</b>, escolha o período de <b>${d.mes_nome}</b> e clique em <b>Filtrar</b> (não clique em gerar ou salvar).</li>
+          <li>Selecione a tabela inteira com o mouse, do nome do primeiro profissional até o último valor, e copie (<b>Ctrl + C</b>).</li>
+          <li>Cole aqui (<b>Ctrl + V</b>) e clique em <b>Conferir</b>.</li></ol>
+        <textarea class="input" id="comColado" rows="9" placeholder="Cole aqui a tabela de comissões do CashBarber" style="width:100%;font-family:var(--font-mono, monospace);font-size:12px"></textarea>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">Ou envie um arquivo CSV de comissões: <input type="file" id="comArquivo" accept=".csv,text/csv"></p>
+        <div id="comPrevia" style="margin-top:14px"></div>`,
+      footer: `<button class="btn" data-close>Cancelar</button><button class="btn" id="comConferir">${icon('eye')} Conferir</button><button class="btn btn-primary" id="comImportar" disabled>${icon('check')} Importar</button>`,
+      onMount: (el, close) => {
+        let arquivo = null; let lidas = [];
+        const q = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
+        const csv = () => [['PROFISSIONAL', 'SERVICOS AVULSO BRUTO', 'SERVICOS AVULSO LIQUIDO', 'SERVICOS ASSINATURA BRUTO', 'SERVICOS ASSINATURA LIQUIDO', 'PRODUTOS BRUTO', 'PRODUTOS LIQUIDO', 'BONUS', 'VALES', 'TOTAL BRUTO', 'TOTAL LIQUIDO'],
+          ...lidas.filter((l) => !l.erro).map((l) => [l.nome, l.avulso_bruto, l.avulso_liquido, l.assinatura_bruto, l.assinatura_liquido, l.produtos_bruto, l.produtos_liquido, l.bonus, l.vales, l.total_bruto, l.total_liquido])]
+          .map((r) => r.map(q).join(';')).join('\n');
+        $('#comArquivo', el).onchange = async (e) => { const f = e.target.files[0]; arquivo = f ? { name: f.name, text: await f.text() } : null; $('#comImportar', el).disabled = !arquivo; if (arquivo) $('#comPrevia', el).innerHTML = `<p style="font-size:13px">Arquivo <b>${esc(arquivo.name)}</b> pronto para importar.</p>`; };
+        $('#comConferir', el).onclick = () => {
+          arquivo = null; lidas = lerComissoesColadas($('#comColado', el).value);
+          const ok = lidas.filter((l) => !l.erro);
+          $('#comPrevia', el).innerHTML = lidas.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Profissional</th><th class="r">Avulsos</th><th class="r">Assinatura</th><th class="r">Produtos</th><th class="r">Bônus</th><th class="r">Vales</th><th class="r">Total líquido</th><th></th></tr></thead>
+            <tbody>${lidas.map((l) => l.erro ? `<tr><td><b>${esc(l.nome)}</b></td><td colspan="7" style="color:var(--bad)">Não li: ${esc(l.erro)}</td></tr>`
+              : `<tr><td><b>${esc(l.nome)}</b></td><td class="r num">${brl(l.avulso_liquido)}</td><td class="r num">${brl(l.assinatura_liquido)}</td><td class="r num">${brl(l.produtos_liquido)}</td><td class="r num">${brl(l.bonus)}</td><td class="r num">${brl(l.vales)}</td><td class="r num"><b>${brl(l.total_liquido)}</b></td><td>${l.confere ? `<span class="badge good">${icon('check')} confere</span>` : '<span class="badge warn">confira</span>'}</td></tr>`).join('')}</tbody></table></div>
+            <p class="muted" style="font-size:12px;margin:8px 0 0">${ok.length} profissionais lidos. Os nomes são ligados à equipe do painel como na importação do robô. Importar substitui as comissões de ${d.mes_nome} ${d.ano}; vales lançados no painel e taxas continuam valendo.</p>`
+            : '<p style="color:var(--bad);font-size:13px">Não encontrei nenhum profissional com valores no texto colado. Copie a tabela inteira da tela Gerar comissões.</p>';
+          $('#comImportar', el).disabled = !ok.length;
+        };
+        $('#comImportar', el).onclick = async () => {
+          const b = $('#comImportar', el); b.disabled = true;
+          try {
+            const r = await api('/api/admin/importar', { method: 'POST', body: { ano: d.ano, mes: d.mes, confirmar: true, files: [arquivo || { name: 'comissoes.csv', text: csv() }] } });
+            if (!(r.plan?.relatorios || []).includes('comissoes')) throw new Error('O arquivo não tem as colunas de comissão (Profissional e Total líquido)');
+            toast(`Comissões de ${d.mes_nome} importadas`); close(); route();
+          } catch (e) { toast(e.message, 'err'); b.disabled = false; }
+        };
+      },
+    });
   }
 
   // ============================================================ Prévia do mês e plano da semana
