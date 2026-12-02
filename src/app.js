@@ -232,7 +232,15 @@ app.get('/api/admin/ticket-clientes', auth.requireAdmin, wrap(async (req) => {
     return { clientes: l.length, clientes_com_comanda: comCompra, comandas, valor_comandas: valor, valor_clube: clube,
       ticket_por_comanda: comandas ? metrics.round2(valor / comandas) : null, gasto_por_cliente: comCompra ? metrics.round2(valor / comCompra) : null };
   };
-  return { ano: y, mes: m, tem_dados: !!row, avulsos: grupo((x) => !(x[4] > 0)), assinantes: grupo((x) => x[4] > 0) };
+  // clientes distintos atendidos no mês (agendamentos finalizados), sem os cadastros genéricos de balcão
+  const vRow = await db.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'visitas'", y, m);
+  let visitas = []; try { visitas = vRow ? (typeof vRow.data === 'string' ? JSON.parse(vRow.data) : vRow.data)?.lista || [] : []; } catch {}
+  const generico = /\b(CLIENTE|AVULSO|CONSUMIDOR|BALCAO|TESTE|ENCAIXE|SEM NOME|SEM CADASTRO)\b/;
+  const validas = visitas.filter((v) => !generico.test(String(v[1] || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()));
+  const distintos = new Set(validas.map((v) => v[0]));
+  const distintosClube = new Set(validas.filter((v) => v[4]).map((v) => v[0]));
+  return { ano: y, mes: m, tem_dados: !!row, avulsos: grupo((x) => !(x[4] > 0)), assinantes: grupo((x) => x[4] > 0),
+    visitas: { atendimentos: validas.length, clientes_distintos: distintos.size, distintos_clube: distintosClube.size, distintos_avulsos: distintos.size - distintosClube.size } };
 }));
 // ---------------------------------------------------------------- Clube anual (lançamento manual)
 app.get('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
