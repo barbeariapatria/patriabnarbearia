@@ -219,6 +219,21 @@ app.get('/api/previa', auth.requireAuth, needPros, wrap(async (req) => {
 }));
 // ---------------------------------------------------------------- Fidelização (só o dono: tem nomes de clientes de todos)
 app.get('/api/fidelizacao', auth.requireAdmin, wrap(async (req) => fidelizacao.calcular({ janela: Math.min(180, Math.max(30, Number(req.query.dias) || 90)) })));
+// Ticket do cliente avulso x assinante no mês (gasto de cada cliente nas comandas; assinante = teve cobrança do clube)
+app.get('/api/admin/ticket-clientes', auth.requireAdmin, wrap(async (req) => {
+  const { y, m } = ym(req.query);
+  const row = await db.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'gasto_clientes'", y, m);
+  let lista = []; try { lista = row ? (typeof row.data === 'string' ? JSON.parse(row.data) : row.data)?.lista || [] : []; } catch {}
+  const grupo = (f) => {
+    const l = lista.filter(f);
+    const comandas = l.reduce((t, x) => t + x[2], 0); const valor = metrics.round2(l.reduce((t, x) => t + x[3], 0));
+    const clube = metrics.round2(l.reduce((t, x) => t + x[4], 0));
+    const comCompra = l.filter((x) => x[2] > 0).length;
+    return { clientes: l.length, clientes_com_comanda: comCompra, comandas, valor_comandas: valor, valor_clube: clube,
+      ticket_por_comanda: comandas ? metrics.round2(valor / comandas) : null, gasto_por_cliente: comCompra ? metrics.round2(valor / comCompra) : null };
+  };
+  return { ano: y, mes: m, tem_dados: !!row, avulsos: grupo((x) => !(x[4] > 0)), assinantes: grupo((x) => x[4] > 0) };
+}));
 // ---------------------------------------------------------------- Clube anual (lançamento manual)
 app.get('/api/admin/clube-anual', auth.requireAdmin, wrap(async (req) => {
   const { y, m } = ym(req.query);
