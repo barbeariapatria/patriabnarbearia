@@ -52,6 +52,10 @@ const brDate = (v) => {
 function detect(rows) {
   const k = Object.keys(rows[0] || {});
   if (k.includes('ID DA COMANDA') || (k.includes('ID COMANDA') && k.includes('VALOR'))) return 'comandas';
+  // Assinaturas vendidas no período (plano, cliente, status, telefone, data de assinatura)
+  if (k.includes('NOME DO PLANO') && k.includes('DATA DE ASSINATURA')) return 'novas_assinaturas';
+  // Clientes cadastrados no período, com a data do agendamento (sem "como conheceu")
+  if (k.includes('DATA DE CADASTRO') && k.includes('DATA DO AGENDAMENTO') && !k.includes('COMO CONHECEU')) return 'novos_clientes';
   // Gestão → Gerar comissões: o que cada profissional recebe no período
   if (k.includes('PROFISSIONAL') && k.includes('TOTAL LIQUIDO')) return 'comissoes';
   // Captação de clientes (como conheceu, data de cadastro, indicado por)
@@ -93,6 +97,10 @@ const isBarItem = (nome, catalog, tipo = '') => {
   return /\b(BAR|BEBIDA|BEBIDAS|CONSUMO)\b/.test(t) || catalog.some((c) => n.includes(` ${normalize(c)} `) || n.includes(` ${normalize(c)}`));
 };
 
+// Nome que é de serviço (e não de produto ou bar) quando não está no catálogo
+const pareceServico = (n) => /^(CORTE|CABELO|BARBA|SOBRANCELHA|PEZINHO|BIGODE|LUZES|PLATINAD|SELAGEM|ALISAMENTO|HID|PIG|DEP|SPA|BARBOTERAPIA|LAVAGEM|CONE|RELAXAMENTO|PROGRESSIVA|MANICURE|PEDICURE|PACOTE|COMBO|LIMPEZA|TERAPIA|ESCOVA|TINTURA|COLORACAO|NEVOU|BOTOX|ESFOLIACAO|MASSAGEM|DESIGN|UNHA)/.test(normalize(n))
+  || /^(MAO|PE|PE E MAO|MAO E PE|SPA DOS PES)$/.test(normalize(n));
+
 const monthsOf = (dates) => [...new Set(dates.map((d) => d.slice(0, 7)))].sort();
 
 /** Analisa os arquivos e devolve o plano de importação (nada é gravado aqui). */
@@ -107,6 +115,28 @@ async function analyze(files, escolhido = {}) {
     reports[type] = rows;
   }
   if (!Object.keys(reports).length) throw new Error('Nenhum relatório do CashBarber reconhecido nos arquivos enviados.');
+
+  // Cadastros em série: o mesmo telefone repetido muitas vezes num relatório é robô (contas falsas, teste de cartão),
+  // não cliente. Essas linhas ficam de fora e só a contagem aparece no resultado da importação.
+  const suspeitos = {};
+  const foneDe = (r) => String(r.TELEFONE || '').replace(/\D/g, '').slice(-11);
+  for (const kind of ['novas_assinaturas', 'novos_clientes', 'captacao', 'cancelamentos']) {
+    if (!reports[kind]) continue;
+    const conta = new Map();
+    for (const r of reports[kind]) { const f = foneDe(r); if (f.length >= 10) conta.set(f, (conta.get(f) || 0) + 1); }
+    const repetidos = new Set([...conta].filter(([, n]) => n >= 5).map(([f]) => f));
+    if (!repetidos.size) continue;
+    const antes = reports[kind].length;
+    reports[kind] = reports[kind].filter((r) => !repetidos.has(foneDe(r)));
+    suspeitos[kind] = antes - reports[kind].length;
+  }
+  // Troca de plano (motivo "Upgrade / Downgrade"): o cliente continua no clube, então não é cancelamento nem assinatura nova
+  const ehTroca = (r) => /UPGRADE|DOWNGRADE/.test(normalize(r.MOTIVO));
+  const foneTroca = new Set((reports.cancelamentos || []).filter(ehTroca).map(foneDe).filter((f) => f.length >= 10));
+  // também é troca quem cancelou um plano e assinou outro depois (ou no mesmo dia)
+  const cancelouAntes = (r) => (reports.cancelamentos || []).some((c) => foneDe(c).length >= 10 && foneDe(c) === foneDe(r)
+    && (brDate(c['DATA DE CANCELAMENTO']) || '9') <= (brDate(r['DATA DE ASSINATURA']) || ''));
+  const novasReais = (reports.novas_assinaturas || []).filter((r) => r.CLIENTE && normalize(r.STATUS) === 'EM DIA' && !foneTroca.has(foneDe(r)) && !cancelouAntes(r));
 
   // ---- mês do relatório (pelas comandas e/ou agendamentos)
   const comandas = (reports.comandas || []).map((r) => ({
@@ -192,7 +222,12 @@ async function analyze(files, escolhido = {}) {
   const extrasCatalog = (await getSetting('extras_catalog')) || [];
   const servicos = [];
   let svaTotal = 0; let servTotal = 0;
-  for (const r of reports.servicos || []) {
+  // Sem o relatório de Serviços, os serviços saem do relatório de itens vendidos (que traz serviços, produtos e bar juntos)
+  const coreKeys = CORE_SERVICES.map(serviceKey);
+  const servRows = reports.servicos || (reports.vendas || []).map((r) => ({ SERVICO: r.ITEM ?? r.NOME, 'QUANTIDADE REALIZADO': r.QUANTIDADE, FATURADO: r.VALOR }))
+    .filter((r) => r.SERVICO && normalize(r.SERVICO) !== 'TOTAL'
+      && (extrasCatalog.some((c) => serviceKey(c) === serviceKey(r.SERVICO)) || coreKeys.includes(serviceKey(r.SERVICO)) || pareceServico(r.SERVICO)));
+  for (const r of servRows) {
     const nome = r.SERVICO; if (!nome || normalize(nome) === 'TOTAL') continue;
     // SVA = os serviços do catálogo de SVA (Metas e configurações); estética, manicure etc. ficam em serviços
     const cat = extrasCatalog.find((n) => serviceKey(n) === serviceKey(nome));
@@ -231,8 +266,7 @@ async function analyze(files, escolhido = {}) {
     const salvos = await db.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'servicos'", y, m).catch(() => null);
     let listaSalva = []; try { listaSalva = salvos ? ((typeof salvos.data === 'string' ? JSON.parse(salvos.data) : salvos.data)?.lista || []) : []; } catch {}
     const nomesServico = new Set([...servicos.map((x) => x.nome), ...listaSalva.map((x) => x.nome), ...extrasCatalog, ...CORE_SERVICES].map(serviceKey));
-    const ehServico = (n) => nomesServico.has(serviceKey(n)) || (/^(CORTE|CABELO|BARBA|SOBRANCELHA|PEZINHO|BIGODE|LUZES|PLATINAD|SELAGEM|ALISAMENTO|HID|PIG|DEP|SPA|BARBOTERAPIA|LAVAGEM|CONE|RELAXAMENTO|PROGRESSIVA|MANICURE|PEDICURE|PACOTE|COMBO|LIMPEZA|TERAPIA|ESCOVA|TINTURA|COLORACAO|NEVOU|BOTOX|ESFOLIACAO|MASSAGEM|DESIGN|UNHA)/.test(normalize(n))
-      || /^(MAO|PE|PE E MAO|MAO E PE|SPA DOS PES)$/.test(normalize(n)));
+    const ehServico = (n) => nomesServico.has(serviceKey(n)) || pareceServico(n);
     const itens = reports.vendas
       .map((r) => ({ nome: r.ITEM ?? r.NOME, quantidade: money(r.QUANTIDADE), valor: money(r.VALOR) }))
       .filter((i) => i.nome && normalize(i.nome) !== 'TOTAL' && (i.valor || i.quantidade) && !ehServico(i.nome));
@@ -257,6 +291,7 @@ async function analyze(files, escolhido = {}) {
     const created = new Map();
     for (const r of reports.assinantes || []) { const d = brDate(r['DATA DE CRIACAO']); if (d && r.CLIENTE) created.set(normalize(r.CLIENTE), d); }
     for (const r of reports.cancelamentos || []) { const d = brDate(r['DATA ASSINATURA']); if (d && r.CLIENTE && !created.has(normalize(r.CLIENTE))) created.set(normalize(r.CLIENTE), d); }
+    for (const r of novasReais) { const d = brDate(r['DATA DE ASSINATURA']); if (d) created.set(normalize(r.CLIENTE), d); }
 
     const days = {};
     for (let d = 1; d <= daysInMonth(y, m); d++) days[iso(y, m, d)] = { comandas: 0, bar: 0, novas_assinaturas: 0, recorrencia: 0 };
@@ -372,16 +407,23 @@ async function analyze(files, escolhido = {}) {
 
   // ---- base de assinantes e cancelamentos do mês
   let assinaturas = null;
-  if (reports.assinantes || reports.cancelamentos) {
+  if (reports.assinantes || reports.cancelamentos || reports.novas_assinaturas) {
     const mesIso = months[0];
     const planos = {};
     for (const r of reports.assinantes || []) if (r.CLIENTE && r.PLANO && normalize(r.STATUS) === 'EM DIA') planos[r.PLANO] = (planos[r.PLANO] || 0) + 1;
-    const cancelMes = (reports.cancelamentos || []).filter((r) => brDate(r['DATA DE CANCELAMENTO'])?.startsWith(mesIso));
+    const cancelTodos = (reports.cancelamentos || []).filter((r) => r.CLIENTE && brDate(r['DATA DE CANCELAMENTO'])?.startsWith(mesIso));
+    // quem cancelou e assinou de novo no mesmo período também é troca, não cancelamento
+    const foneNova = new Set((reports.novas_assinaturas || []).filter((r) => normalize(r.STATUS) === 'EM DIA').map(foneDe).filter((f) => f.length >= 10));
+    const cancelMes = cancelTodos.filter((r) => !ehTroca(r) && !foneNova.has(foneDe(r)));
+    const novasMes = new Set(novasReais.filter((r) => brDate(r['DATA DE ASSINATURA'])?.startsWith(mesIso)).map((r) => foneDe(r) || normalize(r.CLIENTE)));
+    for (const r of cancelTodos) if (!ehTroca(r) && foneNova.has(foneDe(r))) novasMes.delete(foneDe(r));
     assinaturas = {
+      trocas: reports.cancelamentos ? new Set(cancelTodos.filter((r) => !cancelMes.includes(r)).map((r) => foneDe(r) || normalize(r.CLIENTE))).size : null,
       total: reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE && normalize(r.STATUS)).length : null,
       ativos: reports.assinantes ? reports.assinantes.filter((r) => normalize(r.STATUS) === 'EM DIA').length : null,
       inadimplentes: reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE && !['EM DIA', ''].includes(normalize(r.STATUS))).length : null,
-      novas_no_mes: reports.assinantes ? reports.assinantes.filter((r) => brDate(r['DATA DE CRIACAO'])?.startsWith(mesIso)).length : null,
+      novas_no_mes: reports.novas_assinaturas ? novasMes.size
+        : reports.assinantes ? reports.assinantes.filter((r) => brDate(r['DATA DE CRIACAO'])?.startsWith(mesIso)).length : null,
       planos: Object.entries(planos).sort((a, b) => b[1] - a[1]),
       cancelamentos: reports.cancelamentos ? cancelMes.length : null,
       motivos: reports.cancelamentos
@@ -463,18 +505,38 @@ async function analyze(files, escolhido = {}) {
     total: money(r['FATURAMENTO TOTAL']), comandas: money(r['QTDE COMANDAS TOTAL']),
   })) : null;
   // ---- planos vendidos (Vendas por origem): plano, valor, data e quem vendeu/indicou
-  const segredoCli = reports.vendas_planos || reports.captacao ? await ensureSecret('radar_secret') : null;
-  const vendasPlanos = reports.vendas_planos ? reports.vendas_planos.filter((r) => r.PLANO).map((r) => {
+  const segredoCli = reports.vendas_planos || reports.captacao || reports.novas_assinaturas || reports.novos_clientes ? await ensureSecret('radar_secret') : null;
+  let vendasPlanos = reports.vendas_planos ? reports.vendas_planos.filter((r) => r.PLANO).map((r) => {
     const quem = String(r['QUEM INDICOU?'] || '').trim();
     const pro = quem ? matchProfessional(quem, pros, dir) : null;
     const cli = clienteDe(r.CLIENTE, segredoCli);
     return { vendedor: pro ? pro.name : (quem || null), professional_id: pro?.id || null, cliente: cli.nome, k: cli.chave, plano: r.PLANO, valor: money(r.VALOR), data: brDate(r['DATA DA COMPRA']) };
   }) : null;
+  // Assinaturas vendidas (sem trocas de plano): o valor é a primeira cobrança do cliente no faturamento, quando houver
+  if (!vendasPlanos && reports.novas_assinaturas) {
+    const cobranca = new Map();
+    for (const c of comandas) if (c.tipo === 'ASSINATURA' && c.cliente && c.valor > 0 && !cobranca.has(normalize(c.cliente))) cobranca.set(normalize(c.cliente), c.valor);
+    vendasPlanos = novasReais.map((r) => {
+      const cli = clienteDe(`${r.CLIENTE} - ${r.TELEFONE || ''}`, segredoCli);
+      return { vendedor: null, professional_id: null, cliente: cli.nome, k: cli.chave, plano: r['NOME DO PLANO'], valor: cobranca.get(normalize(r.CLIENTE)) || 0, data: brDate(r['DATA DE ASSINATURA']) };
+    }).filter((v) => v.data);
+  }
   // ---- captação: como o cliente conheceu a barbearia, quando se cadastrou e quem indicou
   const captacao = reports.captacao ? reports.captacao.filter((r) => r.CLIENTE).map((r) => {
     const cli = clienteDe(r.CLIENTE, segredoCli);
     return { k: cli.chave, nk: chaveNome(cli.nome, segredoCli), nome: cli.nome, como: String(r['COMO CONHECEU'] || '').trim() || null, cadastro: brDate(r['DATA DE CADASTRO']), indicado: String(r['INDICADO POR'] || '').replace(/\s+-\s+.*$/, '').trim() || null };
-  }).filter((c) => c.cadastro) : null;
+  }).filter((c) => c.cadastro) : reports.novos_clientes ? (() => {
+    // Clientes cadastrados no período: um por telefone (o mesmo cliente aparece uma vez por agendamento)
+    const mp = new Map();
+    for (const r of reports.novos_clientes) {
+      if (!r.NOME) continue;
+      const cli = clienteDe(`${r.NOME} - ${r.TELEFONE || ''}`, segredoCli);
+      const cadastro = brDate(r['DATA DE CADASTRO']);
+      if (!cli.chave || !cadastro || mp.has(cli.chave)) continue;
+      mp.set(cli.chave, { k: cli.chave, nk: chaveNome(cli.nome, segredoCli), nome: cli.nome, como: null, cadastro, indicado: null });
+    }
+    return [...mp.values()];
+  })() : null;
 
   // ---- listas de assinantes (situação de hoje) e de cancelamentos, para cruzar com quem atendeu o cliente
   const segredoLista = reports.assinantes || reports.cancelamentos ? await ensureSecret('radar_secret') : null;
@@ -512,6 +574,7 @@ async function analyze(files, escolhido = {}) {
     ano: y, mes: m, mes_nome: m ? `${MONTHS[m - 1]}/${y}` : null,
     mes_detectado: months.length > 0, periodos,
     relatorios: Object.keys(reports), ignorados: ignored,
+    suspeitos: Object.keys(suspeitos).length ? suspeitos : null,
     equipe, financeiro, agenda, assinaturas, produtos,
     bar: barVendas || financeiro?.bar || itensPro.length ? {
       ...(financeiro?.bar || {}), itens: barVendas?.itens || [], quantidade: barVendas?.quantidade ?? null,
@@ -699,7 +762,14 @@ async function apply(plan) {
       await saveReport(q, y, m, 'agenda', { totais: plan.agenda.totais, profissionais, por_dia: plan.agenda.por_dia });
     }
     if (y && m && !plan.somente_visitas) await saveReport(q, y, m, 'importacao', { em: new Date().toISOString(), relatorios: plan.relatorios, periodos: plan.periodos });
-    if (plan.assinaturas) await saveReport(q, y, m, 'assinaturas', plan.assinaturas);
+    if (plan.assinaturas) {
+      // cada relatório traz uma parte (base de assinantes, vendas, cancelamentos): o que não veio fica como estava
+      const atual = await q.get('SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = ?', y, m, 'assinaturas');
+      let antigo = {}; try { antigo = atual ? (typeof atual.data === 'string' ? JSON.parse(atual.data) : atual.data) || {} : {}; } catch {}
+      const novo = { ...antigo };
+      for (const [k, v] of Object.entries(plan.assinaturas)) if (v != null && !(k === 'planos' && Array.isArray(v) && !v.length)) novo[k] = v;
+      await saveReport(q, y, m, 'assinaturas', novo);
+    }
     if (plan.servicos) await saveReport(q, y, m, 'servicos', plan.servicos);
     // indicadores da unidade: junta com o que já existe (cada relatório traz uma parte)
     if (plan.unidade && y && m) {

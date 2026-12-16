@@ -2227,7 +2227,7 @@
   }
 
   // ============================================================ Admin · Importar CashBarber
-  const REPORT_LABEL = { itens: 'Itens por profissional', vendas: 'Vendas (produtos)', comandas: 'Comandas', agendamentos: 'Agendamentos', servicos: 'Serviços realizados', assinantes: 'Assinantes', cancelamentos: 'Cancelamentos', equipe: 'Equipe', vendas: 'Vendas (produtos)' };
+  const REPORT_LABEL = { itens: 'Itens por profissional', vendas: 'Vendas (produtos)', comandas: 'Comandas', agendamentos: 'Agendamentos', servicos: 'Serviços realizados', assinantes: 'Assinantes', cancelamentos: 'Cancelamentos', equipe: 'Equipe', vendas: 'Vendas (itens vendidos)', novas_assinaturas: 'Assinaturas vendidas', novos_clientes: 'Clientes novos', comissoes: 'Comissões', captacao: 'Captação', vendas_planos: 'Vendas por origem' };
 
   async function viewAdminImport(view) {
     const { ultima } = await api('/api/admin/importar');
@@ -2304,6 +2304,8 @@
           <div class="card-h"><h3>Prévia · ${mes}</h3><div class="grow"></div>
             ${plan.relatorios.map((t) => `<span class="badge good">${icon('check')}${REPORT_LABEL[t] || t}</span>`).join(' ')}
             ${plan.ignorados.map((n) => `<span class="badge warn" title="Formato não reconhecido">${esc(n)}</span>`).join(' ')}</div>
+          ${plan.suspeitos ? `<div class="badge warn" style="display:block;margin-bottom:12px;white-space:normal">${icon('alert')} Cadastros em série ignorados (mesmo telefone repetido 5 vezes ou mais, sinal de robô ou teste de cartão): ${Object.entries(plan.suspeitos).map(([k, n]) => `${n} em ${esc(REPORT_LABEL[k] || k)}`).join(', ')}. Confira no CashBarber.</div>` : ''}
+          ${as && as.trocas ? `<div class="muted" style="margin-bottom:12px">Trocas de plano (não contam como cancelamento nem como assinatura nova): ${int(as.trocas)}</div>` : ''}
           <div class="chips" style="margin-bottom:14px">
             ${per.mes ? `<span class="chip on">${icon('calendar')} Mês: ${per.mes.texto}${plan.mes_detectado ? ' (pelas datas dos arquivos)' : ' (escolhido)'}</span>` : ''}
             ${per.comandas ? `<span class="chip">Comandas: ${per.comandas.texto}</span>` : ''}
