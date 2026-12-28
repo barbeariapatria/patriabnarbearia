@@ -106,7 +106,7 @@ async function calcular({ janela = 90 } = {}) {
   const foto = fotos[fotos.length - 1] || null;
   const inadimplentes = [];
   for (const x of foto?.lista || []) {
-    if (!x.status || x.status === 'EM DIA') continue;
+    if (!x.status || x.status === 'EM DIA' || /CANCELAD|INATIV|ENCERRAD/.test(x.status)) continue;
     const cli = achar(x);
     const ult = cli?.historico?.length ? cli.historico[cli.historico.length - 1] : null;
     const g = gastoDe(x);

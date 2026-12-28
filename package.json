@@ -8,6 +8,7 @@
     "start": "node --no-warnings server.js",
     "dev": "node --no-warnings --watch server.js",
     "build": "node scripts/copy-vendor.js && tsc -p web/tsconfig.json && vite build -c web/vite.config.mts",
+    "test": "node --no-warnings --test test/*.test.js",
     "dev:web": "vite build -c web/vite.config.mts --watch"
   },
   "engines": {

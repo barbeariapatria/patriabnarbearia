@@ -17,12 +17,15 @@ function parseCSV(text) {
   const rows = [];
   let row = []; let field = ''; let quoted = false;
   const s = String(text).replace(/^﻿/, '');
+  // o separador é o que aparece no cabeçalho: num CSV com ";", a vírgula de "100,00" não separa colunas
+  const cabecalho = s.split(/\r?\n/, 1)[0].replace(/"[^"]*"/g, '');
+  const seps = cabecalho.includes('\t') ? ['\t'] : cabecalho.includes(';') ? [';'] : [','];
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quoted) {
       if (c === '"' && s[i + 1] === '"') { field += '"'; i++; } else if (c === '"') quoted = false; else field += c;
     } else if (c === '"') quoted = true;
-    else if (c === ',' || c === ';') { row.push(field); field = ''; }
+    else if (seps.includes(c)) { row.push(field); field = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && s[i + 1] === '\n') i++;
       row.push(field); field = '';
@@ -101,6 +104,19 @@ const isBarItem = (nome, catalog, tipo = '') => {
 const pareceServico = (n) => /^(CORTE|CABELO|BARBA|SOBRANCELHA|PEZINHO|BIGODE|LUZES|PLATINAD|SELAGEM|ALISAMENTO|HID|PIG|DEP|SPA|BARBOTERAPIA|LAVAGEM|CONE|RELAXAMENTO|PROGRESSIVA|MANICURE|PEDICURE|PACOTE|COMBO|LIMPEZA|TERAPIA|ESCOVA|TINTURA|COLORACAO|NEVOU|BOTOX|ESFOLIACAO|MASSAGEM|DESIGN|UNHA)/.test(normalize(n))
   || /^(MAO|PE|PE E MAO|MAO E PE|SPA DOS PES)$/.test(normalize(n));
 
+// Situação da assinatura: em dia, fora do clube (cancelada) ou pendente (qualquer outra)
+const emDia = (st) => /^(EM DIA|ATIV[OA]|PAG[OA]|ADIMPLENTE)$/.test(normalize(st));
+const foraDoClube = (st) => /CANCELAD|INATIV|ENCERRAD/.test(normalize(st));
+// O mesmo cliente aparece como "Nome - telefone - e-mail" num relatório e com o telefone em outra coluna no outro:
+// a comparação usa o telefone e, na falta dele, o nome
+const idsCliente = (campo, telefone = '') => {
+  const nome = normalize(String(campo || '').split(/\s+-\s+/)[0]);
+  const fone = String(telefone || String(campo || '').replace(/\S+@\S+/g, '')).replace(/\D/g, '').slice(-11);
+  return { fone: fone.length >= 10 ? `t:${fone}` : null, nome: nome ? `n:${nome}` : null };
+};
+const mesmoCliente = (a, b) => (a.fone && b.fone ? a.fone === b.fone : !!a.nome && a.nome === b.nome);
+const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
 const monthsOf = (dates) => [...new Set(dates.map((d) => d.slice(0, 7)))].sort();
 
 /** Analisa os arquivos e devolve o plano de importação (nada é gravado aqui). */
@@ -136,7 +152,7 @@ async function analyze(files, escolhido = {}) {
   // também é troca quem cancelou um plano e assinou outro depois (ou no mesmo dia)
   const cancelouAntes = (r) => (reports.cancelamentos || []).some((c) => foneDe(c).length >= 10 && foneDe(c) === foneDe(r)
     && (brDate(c['DATA DE CANCELAMENTO']) || '9') <= (brDate(r['DATA DE ASSINATURA']) || ''));
-  const novasReais = (reports.novas_assinaturas || []).filter((r) => r.CLIENTE && normalize(r.STATUS) === 'EM DIA' && !foneTroca.has(foneDe(r)) && !cancelouAntes(r));
+  const novasReais = (reports.novas_assinaturas || []).filter((r) => r.CLIENTE && emDia(r.STATUS) && !foneTroca.has(foneDe(r)) && !cancelouAntes(r));
 
   // ---- mês do relatório (pelas comandas e/ou agendamentos)
   const comandas = (reports.comandas || []).map((r) => ({
@@ -173,10 +189,23 @@ async function analyze(files, escolhido = {}) {
     const [dy, dm] = months[0].split('-').map(Number);
     throw new Error(`Os arquivos são de ${MONTHS[dm - 1]}/${dy}, mas o mês escolhido é ${MONTHS[em - 1]}/${ey}. Escolha ${MONTHS[dm - 1]}/${dy} ou envie os arquivos do mês certo.`);
   }
-  const needsMonth = ['servicos', 'assinantes', 'cancelamentos', 'vendas', 'itens', 'comissoes', 'servicos_pro', 'cosmeticos', 'ticket_pro'].some((k) => reports[k]);
-  if (!months.length && needsMonth && !(ey && em)) throw new Error('Escolha o mês dos relatórios: Serviços, Vendas, Assinantes, Cancelamentos e Comissões não trazem datas.');
+  const needsMonth = ['novas_assinaturas', 'vendas_planos', 'servicos', 'assinantes', 'cancelamentos', 'vendas', 'itens', 'comissoes', 'servicos_pro', 'cosmeticos', 'ticket_pro'].some((k) => reports[k]);
+  if (!months.length && needsMonth && !(ey && em)) throw new Error('Escolha o mês dos relatórios: Serviços, Vendas, Assinantes, Cancelamentos, Assinaturas vendidas e Comissões não confirmam o mês sozinhos.');
   const [y, m] = months.length ? months[0].split('-').map(Number) : (needsMonth || reports.equipe ? [ey, em] : [null, null]);
   if (y && m) periodos.mes = { de: iso(y, m, 1), ate: iso(y, m, daysInMonth(y, m)), texto: `${MONTHS[m - 1]}/${y}` };
+
+  const mesIso = y && m ? `${y}-${String(m).padStart(2, '0')}` : null;
+  // assinaturas vendidas de outro mês: avisa em vez de gravar zero
+  const mesesVendidas = monthsOf((reports.novas_assinaturas || []).map((r) => brDate(r['DATA DE ASSINATURA'])).filter(Boolean));
+  if (mesIso && mesesVendidas.length && !mesesVendidas.includes(mesIso)) {
+    throw new Error(`O relatório de Assinaturas vendidas é de ${mesesVendidas.map((k) => k.split('-').reverse().join('/')).join(', ')}, mas o mês escolhido é ${MONTHS[m - 1]}/${y}.`);
+  }
+  // A lista de assinantes é a situação de hoje: só vale como base do mês corrente (ou do anterior, até o dia 10)
+  const [hy, hm, hd] = todayIso().split('-').map(Number);
+  const atraso = y && m ? (hy - y) * 12 + (hm - m) : 0;
+  const baseValida = atraso <= 0 || (atraso === 1 && hd <= 10);
+  const avisos = [];
+  if (reports.assinantes && !baseValida) avisos.push(`A lista de assinantes mostra a situação de hoje, por isso não foi usada como base de ${MONTHS[m - 1]}/${y}. Para atualizar os assinantes em dia, envie a lista no mês atual.`);
 
   // ---- equipe: liga IDs e nomes completos do CashBarber aos profissionais do painel
   const existing = await db.all('SELECT * FROM professionals');
@@ -287,11 +316,21 @@ async function analyze(files, escolhido = {}) {
     }
     // com o relatório Vendas, a parte de produtos é o valor real vendido (distribuído na proporção das comandas do dia)
     if (produtos && comandaTotal > 0) prodShare = Math.max(0, Math.min(1 - svaShare, produtos.total / comandaTotal));
-    // Assinaturas: nova quando a cobrança é no dia em que a assinatura foi criada; demais são recorrência
-    const created = new Map();
-    for (const r of reports.assinantes || []) { const d = brDate(r['DATA DE CRIACAO']); if (d && r.CLIENTE) created.set(normalize(r.CLIENTE), d); }
-    for (const r of reports.cancelamentos || []) { const d = brDate(r['DATA ASSINATURA']); if (d && r.CLIENTE && !created.has(normalize(r.CLIENTE))) created.set(normalize(r.CLIENTE), d); }
-    for (const r of novasReais) { const d = brDate(r['DATA DE ASSINATURA']); if (d) created.set(normalize(r.CLIENTE), d); }
+    // Assinaturas: nova é a primeira cobrança do cliente no mês em que ele assinou; o resto é recorrência.
+    // Troca de plano não é assinatura nova.
+    const assinou = [
+      ...(reports.novas_assinaturas ? novasReais.map((r) => [r, 'DATA DE ASSINATURA']) : (reports.assinantes || []).map((r) => [r, 'DATA DE CRIACAO'])),
+      ...(reports.cancelamentos || []).filter((r) => !ehTroca(r)).map((r) => [r, 'DATA ASSINATURA']),
+    ].map(([r, col]) => ({ ...idsCliente(r.CLIENTE, r.TELEFONE), data: brDate(r[col]) })).filter((x) => x.data?.startsWith(mesIso) && (x.fone || x.nome));
+    const canceladas = (reports.cancelamentos || []).map((r) => ({ ...idsCliente(r.CLIENTE, r.TELEFONE), data: brDate(r['DATA DE CANCELAMENTO']), troca: ehTroca(r) }));
+    const novosClube = assinou.filter((x) => !canceladas.some((c) => mesmoCliente(c, x) && (c.troca || (c.data && c.data <= x.data))));
+    const usadas = new Set();
+    const cobrancaNova = new Set();
+    for (const c of [...comandas].filter((x) => x.tipo === 'ASSINATURA' && x.valor > 0).sort((p, q) => p.date.localeCompare(q.date))) {
+      const id = idsCliente(c.cliente);
+      const n = novosClube.find((x) => !usadas.has(x) && mesmoCliente(x, id) && diasEntre(x.data, c.date) >= -1);
+      if (n) { usadas.add(n); cobrancaNova.add(c); }
+    }
 
     const days = {};
     for (let d = 1; d <= daysInMonth(y, m); d++) days[iso(y, m, d)] = { comandas: 0, bar: 0, novas_assinaturas: 0, recorrencia: 0 };
@@ -299,7 +338,7 @@ async function analyze(files, escolhido = {}) {
     for (const c of comandas) {
       const day = days[c.date];
       if (c.tipo === 'ASSINATURA') {
-        if (created.get(normalize(c.cliente)) === c.date) { day.novas_assinaturas += c.valor; novas++; } else { day.recorrencia += c.valor; recorrentes++; }
+        if (cobrancaNova.has(c)) { day.novas_assinaturas += c.valor; novas++; } else { day.recorrencia += c.valor; recorrentes++; }
       } else if (isBarUser(c.pro)) { day.bar += c.valor; barConsumo += c.valor; } else day.comandas += c.valor;
     }
     // Bar dentro das comandas comuns (cliente/barbeiro): pelo relatório Vendas (total do mês) ou de itens por profissional
@@ -408,20 +447,19 @@ async function analyze(files, escolhido = {}) {
   // ---- base de assinantes e cancelamentos do mês
   let assinaturas = null;
   if (reports.assinantes || reports.cancelamentos || reports.novas_assinaturas) {
-    const mesIso = months[0];
     const planos = {};
-    for (const r of reports.assinantes || []) if (r.CLIENTE && r.PLANO && normalize(r.STATUS) === 'EM DIA') planos[r.PLANO] = (planos[r.PLANO] || 0) + 1;
+    for (const r of reports.assinantes || []) if (r.CLIENTE && r.PLANO && emDia(r.STATUS) && baseValida) planos[r.PLANO] = (planos[r.PLANO] || 0) + 1;
     const cancelTodos = (reports.cancelamentos || []).filter((r) => r.CLIENTE && brDate(r['DATA DE CANCELAMENTO'])?.startsWith(mesIso));
     // quem cancelou e assinou de novo no mesmo período também é troca, não cancelamento
-    const foneNova = new Set((reports.novas_assinaturas || []).filter((r) => normalize(r.STATUS) === 'EM DIA').map(foneDe).filter((f) => f.length >= 10));
+    const foneNova = new Set((reports.novas_assinaturas || []).filter((r) => emDia(r.STATUS)).map(foneDe).filter((f) => f.length >= 10));
     const cancelMes = cancelTodos.filter((r) => !ehTroca(r) && !foneNova.has(foneDe(r)));
     const novasMes = new Set(novasReais.filter((r) => brDate(r['DATA DE ASSINATURA'])?.startsWith(mesIso)).map((r) => foneDe(r) || normalize(r.CLIENTE)));
     for (const r of cancelTodos) if (!ehTroca(r) && foneNova.has(foneDe(r))) novasMes.delete(foneDe(r));
     assinaturas = {
       trocas: reports.cancelamentos ? new Set(cancelTodos.filter((r) => !cancelMes.includes(r)).map((r) => foneDe(r) || normalize(r.CLIENTE))).size : null,
-      total: reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE && normalize(r.STATUS)).length : null,
-      ativos: reports.assinantes ? reports.assinantes.filter((r) => normalize(r.STATUS) === 'EM DIA').length : null,
-      inadimplentes: reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE && !['EM DIA', ''].includes(normalize(r.STATUS))).length : null,
+      total: reports.assinantes && baseValida ? reports.assinantes.filter((r) => r.CLIENTE && normalize(r.STATUS) && !foraDoClube(r.STATUS)).length : null,
+      ativos: reports.assinantes && baseValida ? reports.assinantes.filter((r) => r.CLIENTE && emDia(r.STATUS)).length : null,
+      inadimplentes: reports.assinantes && baseValida ? reports.assinantes.filter((r) => r.CLIENTE && normalize(r.STATUS) && !emDia(r.STATUS) && !foraDoClube(r.STATUS)).length : null,
       novas_no_mes: reports.novas_assinaturas ? novasMes.size
         : reports.assinantes ? reports.assinantes.filter((r) => brDate(r['DATA DE CRIACAO'])?.startsWith(mesIso)).length : null,
       planos: Object.entries(planos).sort((a, b) => b[1] - a[1]),
@@ -435,13 +473,13 @@ async function analyze(files, escolhido = {}) {
   // ---- indicadores da unidade (planilha "Análise de Unidade"): só contagens, sem nomes de clientes
   const unidade = {};
   if (comandas.length) {
-    const visitas = new Set(comandas.filter((c) => c.tipo !== 'ASSINATURA' && c.cliente).map((c) => normalize(c.cliente)));
+    const visitas = new Set(comandas.filter((c) => c.tipo !== 'ASSINATURA' && c.cliente).map((c) => normalize(c.cliente.split(/\s+-\s+/)[0])));
     const assinantesSet = new Set([
-      ...(reports.assinantes || []).filter((r) => r.CLIENTE).map((r) => normalize(r.CLIENTE)),
-      ...comandas.filter((c) => c.tipo === 'ASSINATURA' && c.cliente).map((c) => normalize(c.cliente)),
+      ...(reports.assinantes || []).filter((r) => r.CLIENTE && !foraDoClube(r.STATUS)).map((r) => idsCliente(r.CLIENTE).nome),
+      ...comandas.filter((c) => c.tipo === 'ASSINATURA' && c.cliente).map((c) => idsCliente(c.cliente).nome),
     ]);
     let assinantesAtendidos = 0; let novos = 0;
-    for (const c of visitas) { if (assinantesSet.has(c)) assinantesAtendidos++; if (NEW_CLIENT.test(c)) novos++; }
+    for (const c of visitas) { if (assinantesSet.has(`n:${c}`)) assinantesAtendidos++; if (NEW_CLIENT.test(c)) novos++; }
     Object.assign(unidade, { clientes_atendidos: visitas.size, clientes_assinantes_atendidos: assinantesAtendidos, clientes_avulsos: visitas.size - assinantesAtendidos, clientes_novos: novos });
   }
   if (servicos.length) {
@@ -514,11 +552,10 @@ async function analyze(files, escolhido = {}) {
   }) : null;
   // Assinaturas vendidas (sem trocas de plano): o valor é a primeira cobrança do cliente no faturamento, quando houver
   if (!vendasPlanos && reports.novas_assinaturas) {
-    const cobranca = new Map();
-    for (const c of comandas) if (c.tipo === 'ASSINATURA' && c.cliente && c.valor > 0 && !cobranca.has(normalize(c.cliente))) cobranca.set(normalize(c.cliente), c.valor);
+    const cobrancas = comandas.filter((c) => c.tipo === 'ASSINATURA' && c.cliente && c.valor > 0).map((c) => ({ ...idsCliente(c.cliente), valor: c.valor }));
     vendasPlanos = novasReais.map((r) => {
       const cli = clienteDe(`${r.CLIENTE} - ${r.TELEFONE || ''}`, segredoCli);
-      return { vendedor: null, professional_id: null, cliente: cli.nome, k: cli.chave, plano: r['NOME DO PLANO'], valor: cobranca.get(normalize(r.CLIENTE)) || 0, data: brDate(r['DATA DE ASSINATURA']) };
+      return { vendedor: null, professional_id: null, cliente: cli.nome, k: cli.chave, plano: r['NOME DO PLANO'], valor: cobrancas.find((c) => mesmoCliente(c, idsCliente(r.CLIENTE, r.TELEFONE)))?.valor || 0, data: brDate(r['DATA DE ASSINATURA']) };
     }).filter((v) => v.data);
   }
   // ---- captação: como o cliente conheceu a barbearia, quando se cadastrou e quem indicou
@@ -540,9 +577,9 @@ async function analyze(files, escolhido = {}) {
 
   // ---- listas de assinantes (situação de hoje) e de cancelamentos, para cruzar com quem atendeu o cliente
   const segredoLista = reports.assinantes || reports.cancelamentos ? await ensureSecret('radar_secret') : null;
-  const assinantesLista = reports.assinantes ? reports.assinantes.filter((r) => r.CLIENTE).map((r) => {
+  const assinantesLista = reports.assinantes && baseValida ? reports.assinantes.filter((r) => r.CLIENTE).map((r) => {
     const cli = clienteDe(r.CLIENTE, segredoLista);
-    return { k: cli.chave, nk: chaveNome(cli.nome, segredoLista), nome: cli.nome, plano: r.PLANO || null, status: normalize(r.STATUS) || null, criado: brDate(r['DATA DE CRIACAO']) };
+    return { k: cli.chave, nk: chaveNome(cli.nome, segredoLista), nome: cli.nome, plano: r.PLANO || null, status: emDia(r.STATUS) ? 'EM DIA' : normalize(r.STATUS) || null, criado: brDate(r['DATA DE CRIACAO']) };
   }) : null;
   const cancelamentosLista = reports.cancelamentos ? reports.cancelamentos.filter((r) => r.CLIENTE).map((r) => {
     const cli = clienteDe(r.TELEFONE ? `${r.CLIENTE} - ${r.TELEFONE}` : r.CLIENTE, segredoLista);
@@ -574,6 +611,7 @@ async function analyze(files, escolhido = {}) {
     ano: y, mes: m, mes_nome: m ? `${MONTHS[m - 1]}/${y}` : null,
     mes_detectado: months.length > 0, periodos,
     relatorios: Object.keys(reports), ignorados: ignored,
+    avisos, vendas_planos_sem_vendedor: !reports.vendas_planos,
     suspeitos: Object.keys(suspeitos).length ? suspeitos : null,
     equipe, financeiro, agenda, assinaturas, produtos,
     bar: barVendas || financeiro?.bar || itensPro.length ? {
@@ -611,6 +649,7 @@ async function saveReport(q, y, m, kind, data) {
 /** Grava o plano. Cada relatório substitui só a parte que ele cobre. */
 async function apply(plan) {
   const { ano: y, mes: m } = plan;
+  const inativosCB = new Set((await directory()).filter((d) => d.ativo === false).map((d) => normalize(d.nome)));
   await tx(async (q) => {
     // garante o profissional (já existente ou novo) e devolve o id
     const ensurePro = async (p, externalId = null) => {
@@ -639,7 +678,9 @@ async function apply(plan) {
       const keep = [];
       for (const p of plan.financeiro.profissionais) {
         const id = await ensurePro(p);
-        await q.run('UPDATE professionals SET active = 1 WHERE id = ?', id);
+        // quem foi desativado continua fora (importar um mês antigo não traz de volta quem já saiu);
+        // um nome novo que o CashBarber já marca como inativo também entra como inativo
+        if (!p.id && inativosCB.has(normalize(p.nome_cashbarber))) await q.run('UPDATE professionals SET active = 0 WHERE id = ?', id);
         await q.run('INSERT INTO professional_monthly(professional_id, year, month) VALUES(?, ?, ?) ON CONFLICT DO NOTHING', id, y, m);
         await q.run(`UPDATE professional_monthly SET faturamento_total = ?, bar = ?, clientes_atendidos = ?, geracao_demanda = ?, ticket_medio = ?, updated_at = CURRENT_TIMESTAMP
           WHERE professional_id = ? AND year = ? AND month = ?`, p.faturamento_total, p.bar || 0, p.clientes_atendidos, p.geracao_demanda, p.ticket_medio, id, y, m);
@@ -731,7 +772,20 @@ async function apply(plan) {
       for (const t of plan.ticket_pro) { const { nome_cashbarber, existente, id, ...v } = t; lista.push({ professional_id: await ensurePro(t), ...v }); }
       await saveReport(q, y, m, 'ticket_pro', { lista });
     }
-    if (plan.vendas_planos && y && m) await saveReport(q, y, m, 'vendas_planos', { lista: plan.vendas_planos });
+    if (plan.vendas_planos && y && m) {
+      let lista = plan.vendas_planos;
+      // "Assinaturas vendidas" não diz quem vendeu: mantém o vendedor (e o valor) já gravados pelo "Vendas por origem"
+      if (plan.vendas_planos_sem_vendedor) {
+        const atual = await q.get("SELECT data FROM monthly_reports WHERE year = ? AND month = ? AND kind = 'vendas_planos'", y, m);
+        let antiga = []; try { antiga = atual ? (typeof atual.data === 'string' ? JSON.parse(atual.data) : atual.data)?.lista || [] : []; } catch {}
+        const nomeDe = (v) => normalize(v.cliente);
+        lista = lista.map((v) => {
+          const o = antiga.find((x) => x.k && x.k === v.k) || antiga.find((x) => nomeDe(x) && nomeDe(x) === nomeDe(v));
+          return o ? { ...v, vendedor: v.vendedor || o.vendedor || null, professional_id: v.professional_id || o.professional_id || null, valor: v.valor || o.valor || 0 } : v;
+        });
+      }
+      await saveReport(q, y, m, 'vendas_planos', { lista });
+    }
     // captação: guardada pelo mês do cadastro (um envio com vários meses atualiza cada um)
     if (plan.captacao?.length) {
       // captação completa (robô no modo clientes): substitui toda a captação guardada
@@ -790,4 +844,4 @@ async function apply(plan) {
   };
 }
 
-module.exports = { analyze, apply, parseCSV };
+module.exports = { analyze, apply, parseCSV, foraDoClube };

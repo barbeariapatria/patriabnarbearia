@@ -341,9 +341,16 @@ async function monthlyReports({ y, m, de, ate }) {
 
   // Assinaturas: a base é uma foto do mês mais recente; cancelamentos e novas somam no período
   const assRows = of('assinaturas');
+  const temBase = (d) => d && (d.ativos != null || d.total != null);
+  // mês sem a lista de assinantes: vale a última base conhecida antes dele (a tela diz de que mês ela é)
+  let base = [...assRows].reverse().find((r) => temBase(r.data)) || null;
+  if (!base) {
+    const antes = await db.all("SELECT year, month, data FROM monthly_reports WHERE kind = 'assinaturas' AND year * 100 + month < ? ORDER BY year DESC, month DESC LIMIT 6", from);
+    base = antes.map((r) => ({ ano: r.year, mes: r.month, data: parse(r) })).find((r) => temBase(r.data)) || null;
+  }
   let assinaturas = null;
   if (assRows.length) {
-    const last = assRows[assRows.length - 1];
+    const last = base || assRows[assRows.length - 1];
     const motivos = {};
     for (const r of assRows) for (const [k, n] of r.data.motivos || []) motivos[k] = (motivos[k] || 0) + n;
     const sumField = (k) => (assRows.some((r) => r.data[k] != null) ? assRows.reduce((acc, r) => acc + (r.data[k] || 0), 0) : null);

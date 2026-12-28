@@ -286,6 +286,7 @@
     { path: 'clientes', label: 'Radar de clientes', icon: 'eye', title: 'Radar de clientes' },
     { path: 'pacotes', label: 'Pacotes e cosméticos', icon: 'bag', title: 'Venda de pacotes e cosméticos', month: true },
     { group: 'Administração', admin: true },
+    { path: 'admin/crescimento', label: 'Ticket e crescimento', icon: 'trend', title: 'Ticket e crescimento', month: true, admin: true },
     { path: 'admin/clube-anual', label: 'Clube anual', icon: 'star', title: 'Clube anual: vendas lançadas à mão', month: true, admin: true },
     { path: 'admin/fidelizacao', label: 'Fidelização', icon: 'eye', title: 'Fidelização: sumidos, cancelamentos e inadimplentes', admin: true },
     { path: 'admin/importar', label: 'Importar CashBarber', icon: 'download', title: 'Importar relatórios do CashBarber', admin: true },
@@ -753,7 +754,7 @@
     const saldo = as.novas_no_periodo != null && as.cancelamentos != null ? as.novas_no_periodo - as.cancelamentos : null;
     const emDia = as.total ? (as.ativos / as.total) * 100 : 0;
     return `<div class="card subs-hero fade-in">
-      <div class="subs-main"><div class="eyebrow">Clube de assinatura · ${esc(as.referencia.nome)}</div>
+      <div class="subs-main"><div class="eyebrow">Clube de assinatura · base de ${esc(as.referencia.nome)}</div>
         <div class="subs-num num">${int(as.total)} <span>assinaturas</span></div></div>
       <div class="subs-split">
         <div><span class="dot good"></span><b class="num">${int(as.ativos ?? 0)}</b> em dia</div>
@@ -1204,13 +1205,14 @@
       title: p.id ? 'Editar profissional' : 'Novo profissional',
       body: `<form id="proForm"><div class="field"><label>Nome (igual ao CashBarber)</label><input class="input" name="name" value="${esc(p.name || '')}" required></div>
         <div class="field"><label>ID do profissional no CashBarber (opcional)</label><input class="input" name="external_id" value="${esc(p.external_id || '')}" placeholder="ex.: 1234"></div>
+        ${p.id ? `<div class="field"><label>Entrou na empresa em (vazio = data de cadastro no CashBarber)</label><input class="input" type="date" name="admissao" value="${esc(p.admissao || '')}"></div>` : ''}
         ${p.id ? `<label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Ativo</label>` : ''}</form>`,
       footer: '<button class="btn" data-close>Cancelar</button><button class="btn btn-primary" data-save>Salvar</button>',
       onMount: (el, close) => {
         $('[data-save]', el).onclick = async () => {
           const f = $('#proForm', el); if (!f.reportValidity()) return;
           const body = { name: f.name.value, external_id: f.external_id.value || null };
-          if (p.id) body.active = f.active.checked;
+          if (p.id) { body.active = f.active.checked; body.admissao = f.admissao.value || null; }
           try {
             await api(p.id ? `/api/admin/profissionais/${p.id}` : '/api/admin/profissionais', { method: p.id ? 'PUT' : 'POST', body });
             toast('Profissional salvo'); close(); route();
@@ -1861,6 +1863,84 @@
     });
   }
 
+  // ============================================================ Ticket e crescimento
+  const tempoTxt = (n) => { if (n == null) return '—'; const v = Math.round(n); const a = Math.floor(v / 12); const m = v % 12; const M = `${m} ${m === 1 ? 'mês' : 'meses'}`; return a ? `${a} ${a === 1 ? 'ano' : 'anos'}${m ? ` e ${M}` : ''}` : v ? M : 'menos de 1 mês'; };
+  async function viewCrescimento(view) {
+    const d = await api(`/api/admin/crescimento?ano=${state.y}&mes=${state.m}`);
+    $('#pageSub').textContent = `${d.nome}${d.parcial ? ' (mês em andamento)' : ''} · crescimento medido até ${d.fechado}, o último mês completo`;
+    const T = d.ticket[d.ticket.length - 1]; const ant = d.ticket[d.ticket.length - 2]; const D = d.demanda[d.demanda.length - 1];
+    const val = (v, f = brl) => (v == null ? '—' : f(v));
+    const cresc = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="badge ${v >= 0 ? 'good' : 'bad'}">${icon(v >= 0 ? 'up' : 'down')}${pct(Math.abs(v))}</span>`);
+    const cardTicket = (k, label, ic, nome) => { const g = T[k]; const a = ant?.[k]?.ticket_cliente;
+      return kpi({ label, value: val(g?.ticket_cliente), ic, foot: g ? `${int(g.clientes)} ${nome}${a != null ? ` · ${ant.nome}: ${brl(a)}` : ''}` : 'sem dados no mês' }); };
+    const vazio = (t) => emptyState('Faltam dados', t);
+    const series = [['distintos', 'Clientes distintos', '--s1'], ['avulsos', 'Avulsos', '--s2'], ['assinantes', 'Assinantes', '--s3']];
+    const temTicket = d.ticket.some((t) => t.distintos?.ticket_cliente != null);
+    const temDem = d.demanda.some((x) => x.novos != null);
+    const faixas = (r) => { const mx = Math.max(1, ...r.faixas.map((f) => f.clientes)); return `<div class="comp-list">${r.faixas.map((f) => `<div class="comp-item"><div class="l"><span>${f.nome}</span><b class="num">${int(f.clientes)} <span class="muted">· ${pct((f.clientes / r.clientes) * 100)}</span></b></div><div class="bar"><i style="width:${(f.clientes / mx) * 100}%;background:var(--s1)"></i></div></div>`).join('')}</div>`; };
+    const falta = [['Faturamento (comandas)', d.faltam.gasto_clientes], ['Agendamentos', d.faltam.visitas], ['Clientes novos ou Captação', d.faltam.captacao], ['Cancelamentos', d.faltam.cancelamentos]].filter(([, l]) => l.length);
+    view.innerHTML = `
+      <div class="grid g-4">
+        ${cardTicket('distintos', 'Ticket por cliente distinto', 'users', 'clientes')}
+        ${cardTicket('assinantes', 'Ticket do assinante', 'star', 'assinantes')}
+        ${cardTicket('avulsos', 'Ticket do avulso', 'ticket', 'avulsos')}
+        ${kpi({ label: 'Clientes novos', value: val(D.novos, int), foot: D.atendidos != null ? `${int(D.atendidos)} atendidos · ${int(D.voltaram)} já voltaram` : 'geração de demanda do mês', ic: 'spark' })}
+      </div>
+
+      <div class="card fade-in">
+        <div class="card-h"><h3>${icon('ticket')} Ticket médio por cliente, mês a mês</h3><div class="grow"></div>${temTicket ? legendHtml(series.map(([, l, c]) => ({ label: l, color: cssVar(c) }))) : ''}</div>
+        ${temTicket ? `<div style="height:280px"><canvas id="cTicket"></canvas></div>
+        <div class="table-wrap" style="margin-top:14px"><table class="t"><thead><tr><th>Mês</th><th class="r">Clientes distintos</th><th class="r">Ticket</th><th class="r">Assinantes</th><th class="r">Ticket</th><th class="r">Avulsos</th><th class="r">Ticket</th><th class="r">Avulso por comanda</th></tr></thead>
+          <tbody>${[...d.ticket].reverse().filter((t) => !t.vazio).map((t) => `<tr><td><b>${t.nome}</b>${t.parcial ? ' <span class="muted">em andamento</span>' : ''}</td>${['distintos', 'assinantes', 'avulsos'].map((k) => `<td class="r num">${int(t[k].clientes)}</td><td class="r num"><b>${val(t[k].ticket_cliente)}</b></td>`).join('')}<td class="r num">${val(t.avulsos.ticket_comanda)}</td></tr>`).join('')}</tbody></table></div>` : vazio('Importe o relatório de Faturamento (comandas) do mês.')}
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Ticket = tudo o que o grupo gastou no mês (mensalidade do clube, serviços, produtos e bar) dividido pelo número de clientes, cada pessoa contada uma vez. Assinante = pagou o clube, está na lista de assinantes ou usou o clube no mês. O valor da venda do clube anual não entra.${T.sem_identificacao ? ` Vendas sem cliente identificado ficaram fora: ${brl(T.sem_identificacao)} em ${T.nome}.` : ''}</p>
+      </div>
+
+      <div class="card fade-in">
+        <div class="card-h"><h3>${icon('team')} Crescimento e tempo de empresa · equipe atual</h3></div>
+        ${d.equipe.length ? `<div class="table-wrap"><table class="t">
+          <thead><tr><th>Barbeiro</th><th class="r">Na empresa</th><th class="r">${d.nome}</th>${d.parcial ? `<th class="r">${d.fechado}</th>` : ''}<th class="r">vs ${d.anterior}</th><th class="r">3 meses</th><th class="r">Desde o início</th><th class="r">Clientes novos</th></tr></thead>
+          <tbody>${d.equipe.map((b) => `<tr>
+            <td><span style="display:inline-flex;align-items:center;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:11px;background:${proColor(b.professional_id)};color:#fff;border:none">${esc(initials(b.nome))}</span><b>${esc(b.nome)}</b></span></td>
+            <td class="r"><b>${tempoTxt(b.meses_de_casa)}</b><div class="muted" style="font-size:11.5px">${b.desde ? `desde ${b.desde.slice(5, 7)}/${b.desde.slice(0, 4)}` : ''}${b.desde_fonte === 'primeiro_mes' ? '*' : ''}</div></td>
+            <td class="r num">${val(b.faturamento)}</td>${d.parcial ? `<td class="r num">${val(b.ultimo_fechado)}</td>` : ''}
+            <td class="r">${cresc(b.vs_mes_anterior)}</td><td class="r">${cresc(b.trimestre)}</td>
+            <td class="r">${cresc(b.desde_inicio)}${b.desde_inicio != null ? `<div class="muted" style="font-size:11.5px">contra ${b.inicio_ref}</div>` : ''}</td>
+            <td class="r num"><b>${val(b.novos, int)}</b><div class="muted" style="font-size:11.5px">${b.novos_voltaram != null ? `${int(b.novos_voltaram)} voltaram · ` : ''}${int(b.novos_12m)} em 12 meses</div></td></tr>`).join('')}</tbody></table></div>
+          <div class="grid g-3" style="margin-top:18px">${d.equipe.map((b, i) => `<div><b style="font-size:13px">${esc(b.nome)}</b><div style="height:120px;margin-top:6px"><canvas data-pro="${i}"></canvas></div></div>`).join('')}</div>` : vazio('Nenhum barbeiro ativo com faturamento.')}
+        <p class="muted" style="font-size:12px;margin:12px 0 0">3 meses = média dos 3 meses completos mais recentes contra os 3 anteriores. Desde o início = contra o 2º mês dele com dados, porque o 1º costuma ser incompleto. A data de entrada é a do cadastro no CashBarber${d.equipe.some((b) => b.desde_fonte === 'primeiro_mes') ? ' (com *, o primeiro mês com dados no painel)' : ''} e pode ser corrigida em <a href="#/admin/equipe">Equipe</a>.${d.sairam.length ? ` Fora da lista por estarem inativos ou sem movimento há 2 meses: ${d.sairam.map((s) => `${esc(s.nome)} (último mês ${s.ultimo_mes})`).join(', ')}.` : ''}</p>
+      </div>
+
+      <div class="card fade-in">
+        <div class="card-h"><h3>${icon('spark')} Geração de demanda · clientes novos por mês</h3></div>
+        ${temDem ? '<div style="height:220px"><canvas id="cDem"></canvas></div>' : vazio('Importe o relatório de Clientes novos ou de Captação.')}
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Conta quem se cadastrou no mês, para o barbeiro que fez a primeira visita.</p>
+      </div>
+
+      <div class="grid g-2">
+        <div class="card fade-in"><div class="card-h"><h3>${icon('clock')} Tempo dos clientes na casa</h3></div>
+          ${d.clientes.tem_dados ? `<p style="margin:0 0 12px">Média de <b>${tempoTxt(d.clientes.media)}</b> · metade tem ${tempoTxt(d.clientes.mediana)} ou mais</p>${faixas(d.clientes)}` : vazio('Importe a Captação de clientes com todo o histórico de cadastros.')}
+          <p class="muted" style="font-size:12px;margin:10px 0 0">Clientes atendidos nos últimos 4 meses, pela data de cadastro no CashBarber.${d.clientes.sem_cadastro ? ` ${int(d.clientes.sem_cadastro)} sem data de cadastro importada.` : ''}</p></div>
+        <div class="card fade-in"><div class="card-h"><h3>${icon('star')} Tempo no clube</h3></div>
+          ${d.clube.atuais ? `<p style="margin:0 0 12px">Assinantes atuais: média de <b>${tempoTxt(d.clube.atuais.media)}</b> · metade tem ${tempoTxt(d.clube.atuais.mediana)} ou mais</p>${faixas(d.clube.atuais)}` : vazio('Importe a lista de Assinantes.')}
+          <p class="muted" style="font-size:12px;margin:10px 0 0">${d.clube.referencia ? `Lista de ${d.clube.referencia}. ` : ''}${d.clube.cancelados ? `Quem cancelou nos últimos 12 meses ficou em média ${tempoTxt(d.clube.cancelados.media)} (${int(d.clube.cancelados.clientes)} clientes, sem trocas de plano).` : ''}</p></div>
+      </div>
+      ${falta.length || d.faltam.assinantes ? `<div class="card fade-in"><div class="card-h"><h3>${icon('alert')} O que falta importar</h3><div class="grow"></div><a class="btn btn-sm" href="#/admin/importar">Importar</a></div>
+        <div class="table-wrap"><table class="t"><thead><tr><th>Relatório</th><th>Meses sem dados</th></tr></thead><tbody>${d.faltam.assinantes ? '<tr><td><b>Assinantes</b></td><td>lista atual</td></tr>' : ''}${falta.map(([n, l]) => `<tr><td><b>${n}</b></td><td style="white-space:normal">${l.join(', ')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+
+    const eixoX = { grid: { display: false }, border: { display: false } };
+    if (temTicket) chart($('#cTicket'), { type: 'line',
+      data: { labels: d.ticket.map((t) => t.nome), datasets: series.map(([k, l, c]) => ({ label: l, data: d.ticket.map((t) => t[k]?.ticket_cliente ?? null), borderColor: cssVar(c), backgroundColor: cssVar(c), borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: cssVar('--surface'), pointBorderWidth: 2 })) },
+      options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales: { x: eixoX, y: { ...moneyAxis, beginAtZero: true } }, plugins: { tooltip: { callbacks: { label: (c) => (c.raw == null ? null : ` ${c.dataset.label}: ${brl(c.raw)}`) } } } } });
+    if (temDem) chart($('#cDem'), { type: 'bar',
+      data: { labels: d.demanda.map((t) => t.nome), datasets: [{ label: 'Clientes novos', data: d.demanda.map((t) => t.novos), backgroundColor: cssVar('--s1'), borderRadius: 4, maxBarThickness: 28 }] },
+      options: { maintainAspectRatio: false, scales: { x: eixoX, y: { beginAtZero: true, border: { display: false }, ticks: { precision: 0, callback: (v) => int(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => ` ${int(c.raw)} clientes novos` } } } } });
+    // um gráfico pequeno por barbeiro, todos na mesma escala
+    const teto = Math.max(1, ...d.equipe.flatMap((b) => b.serie.map((s) => s.faturamento || 0)));
+    $$('canvas[data-pro]', view).forEach((c) => { const b = d.equipe[Number(c.dataset.pro)];
+      chart(c, { type: 'bar', data: { labels: b.serie.map((s) => s.nome), datasets: [{ data: b.serie.map((s) => s.faturamento), backgroundColor: cssVar('--s1'), borderRadius: 3 }] },
+        options: { maintainAspectRatio: false, scales: { x: { ...eixoX, ticks: { maxTicksLimit: 4, maxRotation: 0 } }, y: { ...moneyAxis, beginAtZero: true, suggestedMax: teto, ticks: { ...(moneyAxis.ticks || {}), maxTicksLimit: 3 } } }, plugins: { tooltip: { callbacks: { label: (x) => ` ${brl(x.raw)}` } } } } }); });
+  }
+
   // ============================================================ Radar de clientes
   let radarMeses = 4;
   const radarFiltro = { status: 'perdido', pro: '', busca: '', limite: 50 };
@@ -2305,6 +2385,7 @@
             ${plan.relatorios.map((t) => `<span class="badge good">${icon('check')}${REPORT_LABEL[t] || t}</span>`).join(' ')}
             ${plan.ignorados.map((n) => `<span class="badge warn" title="Formato não reconhecido">${esc(n)}</span>`).join(' ')}</div>
           ${plan.suspeitos ? `<div class="badge warn" style="display:block;margin-bottom:12px;white-space:normal">${icon('alert')} Cadastros em série ignorados (mesmo telefone repetido 5 vezes ou mais, sinal de robô ou teste de cartão): ${Object.entries(plan.suspeitos).map(([k, n]) => `${n} em ${esc(REPORT_LABEL[k] || k)}`).join(', ')}. Confira no CashBarber.</div>` : ''}
+          ${(plan.avisos || []).map((t) => `<div class="badge warn" style="display:block;margin-bottom:12px;white-space:normal">${icon('alert')} ${esc(t)}</div>`).join('')}
           ${as && as.trocas ? `<div class="muted" style="margin-bottom:12px">Trocas de plano (não contam como cancelamento nem como assinatura nova): ${int(as.trocas)}</div>` : ''}
           <div class="chips" style="margin-bottom:14px">
             ${per.mes ? `<span class="chip on">${icon('calendar')} Mês: ${per.mes.texto}${plan.mes_detectado ? ' (pelas datas dos arquivos)' : ' (escolhido)'}</span>` : ''}
@@ -2314,9 +2395,10 @@
           ${f ? `<div class="grid g-4" style="gap:12px">
             ${box('Faturamento total', brl(r.faturamento_total))}${box('Comandas', `${int(r.comandas)} · ${brl(r.servicos + r.produtos + r.sva)}`)}
             ${box('Assinaturas cobradas', `${int(r.cobrancas_assinatura)} · ${brl(r.novas_assinaturas + r.recorrencia)}`)}${box('Novas assinaturas', `${int(r.novas_assinaturas_qtd)} · ${brl(r.novas_assinaturas)}`)}
-            ${box('SVA', brl(r.sva))}${box('Produtos', brl(r.produtos))}${box('Assinantes em dia', as?.ativos ?? '—')}${box('Cancelamentos no mês', as?.cancelamentos ?? '—')}
+            ${box('SVA', brl(r.sva))}${box('Produtos', brl(r.produtos))}
           </div>
           ${r.sva_proporcional ? `<p class="muted" style="font-size:12.5px;margin:14px 0 0">${icon('alert')} O CashBarber informa SVA e produtos só no total do mês. Por isso, a divisão de cada dia entre serviços, SVA e produtos segue a proporção do mês. O total de cada dia é exato.</p>` : ''}` : ''}
+          ${as ? `<h4 style="font-size:14px;margin:20px 0 10px">Clube de assinatura</h4><div class="grid g-4" style="gap:12px">${box('Assinantes em dia', as.ativos ?? '—')}${box('Pagamento pendente', as.inadimplentes ?? '—')}${box('Assinaturas novas', as.novas_no_mes ?? '—')}${box('Cancelamentos', as.cancelamentos ?? '—')}</div>` : ''}
           ${ag ? `<h4 style="font-size:14px;margin:20px 0 10px">Agenda</h4><div class="grid g-4" style="gap:12px">
             ${box('Agendamentos', int(ag.totais.total))}${box('Finalizados', `${int(ag.totais.finalizados)} · ${pct((ag.totais.finalizados / ag.totais.total) * 100)}`)}
             ${box('Cancelados / faltas', `${int(ag.totais.cancelados)} / ${int(ag.totais.faltas)}`)}${box('Pelo app · assinantes', `${pct((ag.totais.app / ag.totais.total) * 100)} · ${pct((ag.totais.clube / ag.totais.total) * 100)}`)}
@@ -2581,6 +2663,7 @@
     comissoes: viewComissoes,
     clientes: viewRadar,
     'admin/fidelizacao': viewFidelizacao,
+    'admin/crescimento': viewCrescimento,
     'admin/clube-anual': viewClubeAnual,
     pacotes: viewPacotes,
     'admin/lancamentos': viewAdminLanc,
