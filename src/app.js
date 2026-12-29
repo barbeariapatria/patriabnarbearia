@@ -16,7 +16,7 @@ const previa = require('./previa');
 const fidelizacao = require('./fidelizacao');
 const clubeAnual = require('./clubeAnual');
 const crescimento = require('./crescimento');
-const { normalize } = require('./team');
+const { normalize, aplicarSaidas } = require('./team');
 
 // Prepara o banco uma vez por instância (em serverless, a cada "cold start")
 let ready;
@@ -176,8 +176,9 @@ app.get('/api/profissionais/stats', auth.requireAuth, needPros, wrap(async (req)
 }));
 app.get('/api/profissionais/ano', auth.requireAuth, needPros, wrap(async (req) => restrictYear(req, await metrics.proYear(ym(req.query).y))));
 app.get('/api/profissionais', auth.requireAuth, wrap(async (req) => {
+  const saidas = await aplicarSaidas(metrics.todayIso());
   const all = await db.all('SELECT * FROM professionals ORDER BY active DESC, name');
-  if (req.access.admin) { const adm = (await getSetting('equipe_admissao')) || {}; for (const p of all) p.admissao = adm[p.id] || null; }
+  if (req.access.admin) { const adm = (await getSetting('equipe_admissao')) || {}; for (const p of all) { p.admissao = adm[p.id] || null; p.saida = saidas[p.id] || null; } }
   return access.ownOnly(req.access) ? all.filter((p) => p.id === req.access.professional_id) : all;
 }));
 // Últimos eventos do webhook, resumidos para a página inicial (qualquer usuário logado)
@@ -437,6 +438,14 @@ app.put('/api/admin/profissionais/:id', auth.requireAdmin, wrap(async (req) => {
   if (!cur) throw new Error('Profissional não encontrado');
   await db.run('UPDATE professionals SET name = ?, external_id = ?, active = ? WHERE id = ?',
     String(b.name ?? cur.name).trim(), b.external_id ?? cur.external_id, b.active === undefined ? cur.active : (b.active ? 1 : 0), cur.id);
+  // último dia na empresa: depois dele fica inativo sozinho. Marcar como ativo de novo apaga uma saída já passada
+  if (b.saida !== undefined) {
+    if (b.saida && !/^\d{4}-\d{2}-\d{2}$/.test(b.saida)) throw new Error('Data de saída inválida');
+    const sai = { ...((await getSetting('equipe_saida')) || {}) };
+    const antes = sai[cur.id] || null;
+    if (b.saida && !(b.active && !cur.active && b.saida === antes)) sai[cur.id] = b.saida; else delete sai[cur.id];
+    await setSetting('equipe_saida', sai);
+  }
   // data em que entrou na empresa (vazio = a data de cadastro no CashBarber)
   if (b.admissao !== undefined) {
     if (b.admissao && !/^\d{4}-\d{2}-\d{2}$/.test(b.admissao)) throw new Error('Data de entrada inválida');

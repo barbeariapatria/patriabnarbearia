@@ -1205,14 +1205,14 @@
       title: p.id ? 'Editar profissional' : 'Novo profissional',
       body: `<form id="proForm"><div class="field"><label>Nome (igual ao CashBarber)</label><input class="input" name="name" value="${esc(p.name || '')}" required></div>
         <div class="field"><label>ID do profissional no CashBarber (opcional)</label><input class="input" name="external_id" value="${esc(p.external_id || '')}" placeholder="ex.: 1234"></div>
-        ${p.id ? `<div class="field"><label>Entrou na empresa em (vazio = data de cadastro no CashBarber)</label><input class="input" type="date" name="admissao" value="${esc(p.admissao || '')}"></div>` : ''}
+        ${p.id ? `<div class="field"><label>Entrou na empresa em (vazio = data de cadastro no CashBarber)</label><input class="input" type="date" name="admissao" value="${esc(p.admissao || '')}"></div><div class="field"><label>Último dia na empresa (depois dele fica inativo sozinho)</label><input class="input" type="date" name="saida" value="${esc(p.saida || '')}"></div>` : ''}
         ${p.id ? `<label class="switch"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Ativo</label>` : ''}</form>`,
       footer: '<button class="btn" data-close>Cancelar</button><button class="btn btn-primary" data-save>Salvar</button>',
       onMount: (el, close) => {
         $('[data-save]', el).onclick = async () => {
           const f = $('#proForm', el); if (!f.reportValidity()) return;
           const body = { name: f.name.value, external_id: f.external_id.value || null };
-          if (p.id) { body.active = f.active.checked; body.admissao = f.admissao.value || null; }
+          if (p.id) { body.active = f.active.checked; body.admissao = f.admissao.value || null; body.saida = f.saida.value || null; }
           try {
             await api(p.id ? `/api/admin/profissionais/${p.id}` : '/api/admin/profissionais', { method: p.id ? 'PUT' : 'POST', body });
             toast('Profissional salvo'); close(); route();
@@ -1876,7 +1876,7 @@
     const vazio = (t) => emptyState('Faltam dados', t);
     const series = [['distintos', 'Clientes distintos', '--s1'], ['avulsos', 'Avulsos', '--s2'], ['assinantes', 'Assinantes', '--s3']];
     const temTicket = d.ticket.some((t) => t.distintos?.ticket_cliente != null);
-    const temDem = d.demanda.some((x) => x.novos != null);
+    const temDem = d.demanda.some((x) => x.novos != null || x.sem_pref != null);
     const faixas = (r) => { const mx = Math.max(1, ...r.faixas.map((f) => f.clientes)); return `<div class="comp-list">${r.faixas.map((f) => `<div class="comp-item"><div class="l"><span>${f.nome}</span><b class="num">${int(f.clientes)} <span class="muted">· ${pct((f.clientes / r.clientes) * 100)}</span></b></div><div class="bar"><i style="width:${(f.clientes / mx) * 100}%;background:var(--s1)"></i></div></div>`).join('')}</div>`; };
     const falta = [['Faturamento (comandas)', d.faltam.gasto_clientes], ['Agendamentos', d.faltam.visitas], ['Clientes novos ou Captação', d.faltam.captacao], ['Cancelamentos', d.faltam.cancelamentos]].filter(([, l]) => l.length);
     view.innerHTML = `
@@ -1884,7 +1884,7 @@
         ${cardTicket('distintos', 'Ticket por cliente distinto', 'users', 'clientes')}
         ${cardTicket('assinantes', 'Ticket do assinante', 'star', 'assinantes')}
         ${cardTicket('avulsos', 'Ticket do avulso', 'ticket', 'avulsos')}
-        ${kpi({ label: 'Clientes novos', value: val(D.novos, int), foot: D.atendidos != null ? `${int(D.atendidos)} atendidos · ${int(D.voltaram)} já voltaram` : 'geração de demanda do mês', ic: 'spark' })}
+        ${kpi({ label: 'Geração de demanda', value: D.novos == null && D.sem_pref == null ? '—' : int((D.novos || 0) + (D.sem_pref || 0)), foot: `${val(D.novos, int)} novos · ${D.sem_pref == null ? 'sem preferência não informado' : `${int(D.sem_pref)} sem preferência`}`, ic: 'spark' })}
       </div>
 
       <div class="card fade-in">
@@ -1898,22 +1898,22 @@
       <div class="card fade-in">
         <div class="card-h"><h3>${icon('team')} Crescimento e tempo de empresa · equipe atual</h3></div>
         ${d.equipe.length ? `<div class="table-wrap"><table class="t">
-          <thead><tr><th>Barbeiro</th><th class="r">Na empresa</th><th class="r">${d.nome}</th>${d.parcial ? `<th class="r">${d.fechado}</th>` : ''}<th class="r">vs ${d.anterior}</th><th class="r">3 meses</th><th class="r">Desde o início</th><th class="r">Clientes novos</th></tr></thead>
+          <thead><tr><th>Barbeiro</th><th class="r">Na empresa</th><th class="r">${d.nome}</th>${d.parcial ? `<th class="r">${d.fechado}</th>` : ''}<th class="r">vs ${d.anterior}</th><th class="r">3 meses</th><th class="r">Desde o início</th><th class="r">Demanda</th></tr></thead>
           <tbody>${d.equipe.map((b) => `<tr>
             <td><span style="display:inline-flex;align-items:center;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:11px;background:${proColor(b.professional_id)};color:#fff;border:none">${esc(initials(b.nome))}</span><b>${esc(b.nome)}</b></span></td>
-            <td class="r"><b>${tempoTxt(b.meses_de_casa)}</b><div class="muted" style="font-size:11.5px">${b.desde ? `desde ${b.desde.slice(5, 7)}/${b.desde.slice(0, 4)}` : ''}${b.desde_fonte === 'primeiro_mes' ? '*' : ''}</div></td>
+            <td class="r"><b>${tempoTxt(b.meses_de_casa)}</b><div class="muted" style="font-size:11.5px">${b.desde ? `desde ${b.desde.slice(5, 7)}/${b.desde.slice(0, 4)}` : ''}${b.desde_fonte === 'primeiro_mes' ? '*' : ''}${b.saida ? `<br>sai em ${dataCurta(b.saida).slice(0, 5)}` : ''}</div></td>
             <td class="r num">${val(b.faturamento)}</td>${d.parcial ? `<td class="r num">${val(b.ultimo_fechado)}</td>` : ''}
             <td class="r">${cresc(b.vs_mes_anterior)}</td><td class="r">${cresc(b.trimestre)}</td>
             <td class="r">${cresc(b.desde_inicio)}${b.desde_inicio != null ? `<div class="muted" style="font-size:11.5px">contra ${b.inicio_ref}</div>` : ''}</td>
-            <td class="r num"><b>${val(b.novos, int)}</b><div class="muted" style="font-size:11.5px">${b.novos_voltaram != null ? `${int(b.novos_voltaram)} voltaram · ` : ''}${int(b.novos_12m)} em 12 meses</div></td></tr>`).join('')}</tbody></table></div>
+            <td class="r num"><b>${b.novos == null ? '—' : int(b.novos + (b.sem_pref || 0))}</b><div class="muted" style="font-size:11.5px">${b.novos != null ? `${int(b.novos)} novos${b.sem_pref ? ` + ${int(b.sem_pref)} sem pref.` : ''}<br>` : ''}${int(b.novos_12m)} em 12 meses</div></td></tr>`).join('')}</tbody></table></div>
           <div class="grid g-3" style="margin-top:18px">${d.equipe.map((b, i) => `<div><b style="font-size:13px">${esc(b.nome)}</b><div style="height:120px;margin-top:6px"><canvas data-pro="${i}"></canvas></div></div>`).join('')}</div>` : vazio('Nenhum barbeiro ativo com faturamento.')}
         <p class="muted" style="font-size:12px;margin:12px 0 0">3 meses = média dos 3 meses completos mais recentes contra os 3 anteriores. Desde o início = contra o 2º mês dele com dados, porque o 1º costuma ser incompleto. A data de entrada é a do cadastro no CashBarber${d.equipe.some((b) => b.desde_fonte === 'primeiro_mes') ? ' (com *, o primeiro mês com dados no painel)' : ''} e pode ser corrigida em <a href="#/admin/equipe">Equipe</a>.${d.sairam.length ? ` Fora da lista por estarem inativos ou sem movimento há 2 meses: ${d.sairam.map((s) => `${esc(s.nome)} (último mês ${s.ultimo_mes})`).join(', ')}.` : ''}</p>
       </div>
 
       <div class="card fade-in">
-        <div class="card-h"><h3>${icon('spark')} Geração de demanda · clientes novos por mês</h3></div>
+        <div class="card-h"><h3>${icon('spark')} Geração de demanda por mês</h3><div class="grow"></div>${temDem ? legendHtml([{ label: 'Clientes novos', color: cssVar('--s1') }, { label: 'Sem preferência', color: cssVar('--s2') }]) : ''}</div>
         ${temDem ? '<div style="height:220px"><canvas id="cDem"></canvas></div>' : vazio('Importe o relatório de Clientes novos ou de Captação.')}
-        <p class="muted" style="font-size:12px;margin:10px 0 0">Conta quem se cadastrou no mês, para o barbeiro que fez a primeira visita.</p>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Cliente novo = cadastrado no mês, contado para o barbeiro da primeira visita. Sem preferência = marcou sem escolher barbeiro, contado para quem atendeu. Cada cliente conta uma vez no mês.${d.demanda.every((x) => x.sem_pref == null) ? ' Os agendamentos importados ainda não informam quem marcou sem preferência.' : ''}</p>
       </div>
 
       <div class="grid g-2">
@@ -1932,8 +1932,8 @@
       data: { labels: d.ticket.map((t) => t.nome), datasets: series.map(([k, l, c]) => ({ label: l, data: d.ticket.map((t) => t[k]?.ticket_cliente ?? null), borderColor: cssVar(c), backgroundColor: cssVar(c), borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: cssVar('--surface'), pointBorderWidth: 2 })) },
       options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales: { x: eixoX, y: { ...moneyAxis, beginAtZero: true } }, plugins: { tooltip: { callbacks: { label: (c) => (c.raw == null ? null : ` ${c.dataset.label}: ${brl(c.raw)}`) } } } } });
     if (temDem) chart($('#cDem'), { type: 'bar',
-      data: { labels: d.demanda.map((t) => t.nome), datasets: [{ label: 'Clientes novos', data: d.demanda.map((t) => t.novos), backgroundColor: cssVar('--s1'), borderRadius: 4, maxBarThickness: 28 }] },
-      options: { maintainAspectRatio: false, scales: { x: eixoX, y: { beginAtZero: true, border: { display: false }, ticks: { precision: 0, callback: (v) => int(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => ` ${int(c.raw)} clientes novos` } } } } });
+      data: { labels: d.demanda.map((t) => t.nome), datasets: [{ label: 'Clientes novos', data: d.demanda.map((t) => t.novos), backgroundColor: cssVar('--s1'), borderRadius: 4, maxBarThickness: 28 }, { label: 'Sem preferência', data: d.demanda.map((t) => t.sem_pref), backgroundColor: cssVar('--s2'), borderRadius: 4, maxBarThickness: 28 }] },
+      options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales: { x: { ...eixoX, stacked: true }, y: { stacked: true, beginAtZero: true, border: { display: false }, ticks: { precision: 0, callback: (v) => int(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => (c.raw == null ? null : ` ${c.dataset.label}: ${int(c.raw)}`) } } } } });
     // um gráfico pequeno por barbeiro, todos na mesma escala
     const teto = Math.max(1, ...d.equipe.flatMap((b) => b.serie.map((s) => s.faturamento || 0)));
     $$('canvas[data-pro]', view).forEach((c) => { const b = d.equipe[Number(c.dataset.pro)];

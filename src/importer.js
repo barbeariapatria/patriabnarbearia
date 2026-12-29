@@ -87,7 +87,7 @@ const CORE_SERVICES = ['CABELO', 'BARBA', 'CABELO E BARBA', 'PEZINHO', 'BIGODE',
 // "Barbearia" na comissão: os serviços base; o resto do avulso são os serviços extras (Admin → Metas pode mudar)
 const BARBEARIA_DEFAULT = ['CABELO', 'BARBA', 'CABELO E BARBA', 'PEZINHO'];
 // "N/A" são cobranças de assinatura sem profissional; a Recepção entra como os profissionais
-const NOT_PROFESSIONAL = ['N/A', ''];
+const NOT_PROFESSIONAL = ['N/A', '', 'SEM PREFERENCIA'];
 const NEW_CLIENT = /NOV[OA] CADASTRO|CADASTRO NOV[OA]|CLIENTE NOV[OA]/;
 
 // Nomes do CashBarber x catálogo do painel (ex.: "Depilação de nariz" = "DEP. NARIZ")
@@ -116,6 +116,14 @@ const idsCliente = (campo, telefone = '') => {
 };
 const mesmoCliente = (a, b) => (a.fone && b.fone ? a.fone === b.fone : !!a.nome && a.nome === b.nome);
 const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+// Agendamento sem preferência de barbeiro: marcado em alguma coluna do relatório ("Sem preferência", ou "Preferência: Não")
+const semPreferencia = (r) => Object.entries(r).some(([k, v]) => {
+  const val = normalize(v);
+  if (/SEM PREFERENCIA/.test(val)) return true;
+  if (/SEM PREFERENCIA/.test(k)) return /^(SIM|S|1|TRUE|X)$/.test(val);
+  return /PREFERENCIA/.test(k) && /^(NAO|N|0|FALSE)$/.test(val);
+});
 
 const monthsOf = (dates) => [...new Set(dates.map((d) => d.slice(0, 7)))].sort();
 
@@ -163,7 +171,7 @@ async function analyze(files, escolhido = {}) {
   const agendamentos = (reports.agendamentos || []).map((r) => ({
     pro: r.PROFISSIONAL, origem: normalize(r['ORIGEM AGENDAMENTO']), clube: normalize(r['ACESSO AO CLUBE']) === 'SIM',
     status: normalize(r.STATUS), cliente_status: normalize(r['STATUS DO CLIENTE']), date: brDate(r['DATA E HORA']),
-    cliente: r.CLIENTE,
+    cliente: r.CLIENTE, sp: semPreferencia(r),
   })).filter((a) => a.date);
   // Período dos arquivos: as datas de comandas/agendamentos definem o mês; sem elas, vale o mês escolhido na tela
   const fmt = (d) => d.split('-').reverse().join('/');
@@ -377,13 +385,17 @@ async function analyze(files, escolhido = {}) {
       if (NEW_CLIENT.test(normalize(c.cliente))) p.novos.add(normalize(c.cliente));
       byPro.set(c.pro, p);
     }
+    // geração de demanda = clientes novos + clientes sem preferência de barbeiro (cada cliente uma vez)
+    const spPro = new Map();
+    for (const a of agendamentos) if (a.sp && a.status === 'FINALIZADO' && a.cliente) { if (!spPro.has(a.pro)) spPro.set(a.pro, new Set()); spPro.get(a.pro).add(idsCliente(a.cliente).nome); }
+    const demandaDe = (p) => new Set([...[...p.novos].map((n) => idsCliente(n).nome), ...(spPro.get(p.nome_cashbarber) || [])]).size;
     const profissionais = [...byPro.values()].map((p) => {
       const bar = round2(Math.min(p.faturamento_total, barPorPro.get(p.nome_cashbarber) || 0));
       const liquido = round2(p.faturamento_total - bar);
       return {
         nome_cashbarber: p.nome_cashbarber, ...resolve(p.nome_cashbarber),
         faturamento_total: liquido, bar, clientes_atendidos: p.atendimentos, clientes_unicos: p.clientes.size,
-        geracao_demanda: p.novos.size, ticket_medio: p.pagas ? round2(liquido / p.pagas) : 0,
+        geracao_demanda: demandaDe(p), ticket_medio: p.pagas ? round2(liquido / p.pagas) : 0,
       };
     }).sort((a, b) => b.faturamento_total - a.faturamento_total);
     const barDescontado = round2(profissionais.reduce((t, p) => t + p.bar, 0));
@@ -523,7 +535,7 @@ async function analyze(files, escolhido = {}) {
   // ---- visitas (agendamentos finalizados) para o Radar de clientes: só o nome do cliente e um código
   // embaralhado do telefone/e-mail (para não misturar homônimos); telefone e e-mail não são guardados
   let visitas = null;
-  const finalizados = agendamentos.filter((a) => a.status === 'FINALIZADO' && a.cliente);
+  const finalizados = agendamentos.filter((a) => a.status === 'FINALIZADO' && a.cliente && !NOT_PROFESSIONAL.includes(normalize(a.pro)));
   if (finalizados.length) {
     const segredo = await ensureSecret('radar_secret');
     const lista = [];
@@ -531,7 +543,7 @@ async function analyze(files, escolhido = {}) {
       const { nome, chave } = clienteDe(a.cliente, segredo);
       if (!chave) continue;
       const pro = resolve(a.pro);
-      lista.push({ k: chave, n: nome, pro_nome: pro.nome, pro_id: pro.id, d: a.date, c: a.clube ? 1 : 0 });
+      lista.push({ k: chave, n: nome, pro_nome: pro.nome, pro_id: pro.id, d: a.date, c: a.clube ? 1 : 0, s: a.sp ? 1 : 0 });
     }
     visitas = lista;
   }
@@ -803,7 +815,7 @@ async function apply(plan) {
       const lista = [];
       for (const v of plan.visitas) {
         const pid = v.pro_id || (await ensurePro({ id: null, nome: v.pro_nome }));
-        lista.push([v.k, v.n, pid, v.d, v.c]);
+        lista.push([v.k, v.n, pid, v.d, v.c, v.s]);
       }
       await saveReport(q, y, m, 'visitas', { lista });
     }

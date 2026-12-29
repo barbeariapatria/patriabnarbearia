@@ -1,6 +1,6 @@
 // Liga os nomes/IDs do CashBarber aos profissionais do painel.
 // Ordem: ID do CashBarber → nome completo do cadastro da equipe → nome igual → primeiro nome (se for único).
-const { getSetting } = require('./db');
+const { db, getSetting } = require('./db');
 
 const normalize = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[.\-_]/g, ' ').replace(/\s+/g, ' ').trim();
 const firstName = (s) => normalize(s).split(' ')[0];
@@ -28,4 +28,11 @@ function displayName(fullName, pros) {
   return pros.some((p) => firstName(p.name) === normalize(first)) ? String(fullName).trim() : first;
 }
 
-module.exports = { normalize, matchProfessional, displayName, directory };
+// Último dia de cada um (Equipe): no dia seguinte a pessoa fica inativa sozinha; o histórico continua guardado
+async function aplicarSaidas(hoje) {
+  const saidas = (await getSetting('equipe_saida')) || {};
+  for (const [id, data] of Object.entries(saidas)) if (data < hoje) await db.run('UPDATE professionals SET active = 0 WHERE id = ? AND active = 1', Number(id));
+  return saidas;
+}
+
+module.exports = { aplicarSaidas, normalize, matchProfessional, displayName, directory };

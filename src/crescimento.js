@@ -2,7 +2,7 @@
 // empresa de cada barbeiro que está na equipe hoje, e há quanto tempo os clientes estão na casa e no clube.
 const { db, getSetting } = require('./db');
 const { todayIso, round2, MONTHS } = require('./metrics');
-const { normalize, directory } = require('./team');
+const { normalize, directory, aplicarSaidas } = require('./team');
 const { foraDoClube } = require('./importer');
 const radar = require('./radar');
 
@@ -83,6 +83,7 @@ async function calcular(y, m) {
   // ---- ticket por cliente
   const ticket = eixo.map((n) => ({ mes: isoMes(n), nome: rotulo(n), parcial: parcial && n === alvo, ...(ticketDoMes(rep, anuais, n) || { vazio: true }) }));
 
+  const saidas = await aplicarSaidas(hoje);
   // ---- equipe de hoje: quem saiu (inativo, ou sem movimento há 2 meses) fica fora
   const pros = await db.all('SELECT * FROM professionals ORDER BY id');
   const pm = await db.all('SELECT * FROM professional_monthly WHERE year * 12 + month - 1 <= ? ORDER BY year, month', alvo);
@@ -92,13 +93,17 @@ async function calcular(y, m) {
   const comDados = pm.filter((r) => r.faturamento_total > 0 || r.clientes_atendidos > 0);
   const ultimoGeral = Math.max(-1, ...comDados.map((r) => num(r.year, r.month)));
 
-  // geração de demanda: cliente cadastrado no mês, contado para o barbeiro que fez a primeira visita dele
+  // geração de demanda: cliente cadastrado no mês, contado para o barbeiro que fez a primeira visita dele,
+  // mais o cliente que marcou sem preferência de barbeiro, contado para quem atendeu (cada cliente uma vez no mês)
   const demanda = new Map(); // `${n}|${pid}` → { novos, voltaram }
   const demandaMes = eixo.map((n) => {
     const cap = rep('captacao', n);
+    const sp = new Map(); // cliente → barbeiro da primeira visita sem preferência no mês
+    for (const [k, nome, pid, , , s] of [...(rep('visitas', n) || [])].sort((a, b) => a[3].localeCompare(b[3]))) if (s && !GENERICO.test(normalize(nome)) && !sp.has(k)) sp.set(k, pid);
+    const somarSp = (jaNovos) => { let t = 0; for (const [k, pid] of sp) { if (jaNovos.has(k)) continue; t++; const ch = `${n}|${pid}`; const x = demanda.get(ch) || { novos: 0, voltaram: 0, sem_pref: 0 }; x.sem_pref++; demanda.set(ch, x); } return sp.size ? t : null; };
     const base = { mes: isoMes(n), nome: rotulo(n), parcial: parcial && n === alvo };
     // a "geração de demanda" das planilhas antigas mede outra coisa: sem o relatório de cadastros o mês fica vazio
-    if (!cap) return { ...base, novos: null, atendidos: null, voltaram: null };
+    if (!cap) return { ...base, novos: null, atendidos: null, voltaram: null, sem_pref: somarSp(new Set()) };
     if (!rep('visitas', n)) return { ...base, novos: new Set(cap.map((c) => c.k || normalize(c.nome))).size, atendidos: null, voltaram: null };
     const vis = new Map(); const visNome = new Map();
     for (let i = n; i <= alvo; i++) for (const [k, nome, pid, d] of rep('visitas', i) || []) {
@@ -106,18 +111,19 @@ async function calcular(y, m) {
       if (!vis.has(k)) vis.set(k, []); vis.get(k).push({ d, pid });
       if (!visNome.has(nn)) visNome.set(nn, new Set()); visNome.get(nn).add(k);
     }
-    const vistos = new Set(); let atendidos = 0; let voltaram = 0;
+    const novosK = new Set(); const vistos = new Set(); let atendidos = 0; let voltaram = 0;
     for (const c of cap) {
       const id = c.k || normalize(c.nome); if (vistos.has(id)) continue; vistos.add(id);
       const ks = visNome.get(normalize(c.nome));
-      const vs = (vis.get(c.k) || (ks?.size === 1 ? vis.get([...ks][0]) : null) || []).filter((v) => v.d >= c.cadastro).sort((a, b) => a.d.localeCompare(b.d));
+      const kv = vis.has(c.k) ? c.k : ks?.size === 1 ? [...ks][0] : null;
+      const vs = (vis.get(kv) || []).filter((v) => v.d >= c.cadastro).sort((a, b) => a.d.localeCompare(b.d));
       if (!vs.length) continue;
       const voltou = vs.some((v) => v.d > vs[0].d);
-      atendidos++; if (voltou) voltaram++;
-      const chave = `${n}|${vs[0].pid}`; const x = demanda.get(chave) || { novos: 0, voltaram: 0 };
+      novosK.add(kv); atendidos++; if (voltou) voltaram++;
+      const chave = `${n}|${vs[0].pid}`; const x = demanda.get(chave) || { novos: 0, voltaram: 0, sem_pref: 0 };
       x.novos++; if (voltou) x.voltaram++; demanda.set(chave, x);
     }
-    return { ...base, novos: vistos.size, atendidos, voltaram };
+    return { ...base, novos: vistos.size, atendidos, voltaram, sem_pref: somarSp(novosK) };
   });
 
   const equipe = []; const sairam = [];
@@ -137,7 +143,7 @@ async function calcular(y, m) {
     const manual = admissoes[p.id] || null;
     const desde = manual || [cb, dado1].filter(Boolean).sort()[0] || null;
     const serie = eixo.map((n) => ({ mes: isoMes(n), nome: rotulo(n), faturamento: val(n), atendimentos: val(n, 'clientes_atendidos'), novos: demanda.get(`${n}|${p.id}`)?.novos ?? null }));
-    const dem = demanda.get(`${alvo}|${p.id}`) || (rep('captacao', alvo) && rep('visitas', alvo) ? { novos: 0, voltaram: 0 } : null);
+    const dem = demanda.get(`${alvo}|${p.id}`) || (rep('captacao', alvo) && rep('visitas', alvo) ? { novos: 0, voltaram: 0, sem_pref: 0 } : null);
     equipe.push({
       professional_id: p.id, nome: p.name, desde, desde_fonte: manual ? 'manual' : !desde ? null : desde === cb ? 'cashbarber' : 'primeiro_mes',
       meses_de_casa: mesesEntre(desde, fimMes),
@@ -146,8 +152,9 @@ async function calcular(y, m) {
       trimestre: variacao(mediaDe([fechado - 5, fechado - 4, fechado - 3]), mediaDe([fechado - 2, fechado - 1, fechado])),
       desde_inicio: inicioCheio != null && inicioCheio < fechado ? variacao(val(inicioCheio), val(fechado)) : null,
       inicio_ref: inicioCheio != null ? rotulo(inicioCheio) : null,
+      saida: saidas[p.id] || null, sem_pref: dem?.sem_pref ?? null,
       novos: dem?.novos ?? null, novos_voltaram: dem?.voltaram ?? null,
-      novos_12m: eixo.slice(1).reduce((t, n) => t + (demanda.get(`${n}|${p.id}`)?.novos || 0), 0),
+      novos_12m: eixo.slice(1).reduce((t, n) => t + (demanda.get(`${n}|${p.id}`)?.novos || 0) + (demanda.get(`${n}|${p.id}`)?.sem_pref || 0), 0),
       serie,
     });
   }

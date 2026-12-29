@@ -27,11 +27,11 @@ const comandas = f('com', `ID da comanda;Profissional;Cliente;Tipo;Valor;Data e 
 4;Diogo;Davi Quatro - (11) 90000-0004;Comanda;50,00;${D(7)} 10:00
 5;Diogo;Davi Quatro - (11) 90000-0004;Comanda;70,00;${D(20)} 10:00
 6;Lucas;Ana Um - (11) 90000-0001;Comanda;30,00;${D(9)} 10:00`);
-const agenda = f('ag', `Profissional;Cliente;Origem agendamento;Acesso ao clube;Status;Status do cliente;Data e hora
-Diogo;Davi Quatro;App;Não;Finalizado;Compareceu;${D(7)} 10:00
+const agenda = f('ag', `Profissional;Cliente;Origem agendamento;Acesso ao clube;Status;Status do cliente;Data e hora;Sem preferência
+Diogo;Davi Quatro;App;Não;Finalizado;Compareceu;${D(7)} 10:00;Sim
 Diogo;Davi Quatro;App;Não;Finalizado;Compareceu;${D(20)} 10:00
 Lucas;Ana Um;App;Sim;Finalizado;Compareceu;${D(9)} 10:00
-Lucas;Bia Dois;App;Sim;Finalizado;Compareceu;${D(10)} 10:00`);
+Lucas;Bia Dois;App;Sim;Finalizado;Compareceu;${D(10)} 10:00;Sim`);
 const novosCli = f('cli', `Nome;Telefone;Data de cadastro;Data do agendamento
 Davi Quatro;(11) 90000-0004;${D(6)};${D(7)}`);
 
@@ -62,6 +62,10 @@ test('tickets, geração de demanda e equipe', async () => {
   assert.deepEqual([t.avulsos.clientes, t.avulsos.ticket_cliente, t.avulsos.ticket_comanda], [1, 120, 60]);
   assert.deepEqual([r.demanda.at(-1).novos, r.demanda.at(-1).voltaram], [1, 1]);
   assert.equal(r.equipe.find((b) => b.nome === 'Diogo').novos, 1);
+  // Davi é novo e sem preferência: conta uma vez só. Bia marcou sem preferência e foi atendida pelo Lucas
+  assert.equal(r.equipe.find((b) => b.nome === 'Diogo').sem_pref, 0);
+  assert.equal(r.equipe.find((b) => b.nome === 'Lucas').sem_pref, 1);
+  assert.equal(r.demanda.at(-1).sem_pref, 1);
   assert.equal(r.equipe.length, 2);
 });
 
@@ -71,6 +75,16 @@ test('quem saiu não volta para a equipe ao reimportar um mês', async () => {
   const r = await crescimento.calcular(ano, mes);
   assert.deepEqual(r.equipe.map((b) => b.nome), ['Diogo']);
   assert.deepEqual(r.sairam.map((b) => b.nome), ['Lucas']);
+});
+
+test('último dia na empresa: ativo até a data e inativo depois', async () => {
+  const { setSetting } = require('../src/db'); const { aplicarSaidas } = require('../src/team');
+  const { id } = await db.get("SELECT id FROM professionals WHERE name = 'Diogo'");
+  await setSetting('equipe_saida', { [id]: '2026-12-31' });
+  await aplicarSaidas('2026-12-31');
+  assert.equal((await db.get('SELECT active FROM professionals WHERE id = ?', id)).active, 1);
+  await aplicarSaidas('2027-01-01');
+  assert.equal((await db.get('SELECT active FROM professionals WHERE id = ?', id)).active, 0);
 });
 
 test('Assinaturas vendidas não apaga quem vendeu', async () => {
