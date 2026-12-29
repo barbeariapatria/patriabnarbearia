@@ -2309,6 +2309,31 @@
   // ============================================================ Admin · Importar CashBarber
   const REPORT_LABEL = { itens: 'Itens por profissional', vendas: 'Vendas (produtos)', comandas: 'Comandas', agendamentos: 'Agendamentos', servicos: 'Serviços realizados', assinantes: 'Assinantes', cancelamentos: 'Cancelamentos', equipe: 'Equipe', vendas: 'Vendas (itens vendidos)', novas_assinaturas: 'Assinaturas vendidas', novos_clientes: 'Clientes novos', comissoes: 'Comissões', captacao: 'Captação', vendas_planos: 'Vendas por origem' };
 
+  // Lê os CSVs de dentro de um .zip no próprio navegador (o arquivo não é enviado inteiro)
+  async function csvsDoZip(arquivo) {
+    const erro = () => new Error(`Não foi possível abrir ${arquivo.name}. Envie os CSVs soltos.`);
+    if (!window.DecompressionStream) throw new Error('Este navegador não abre .zip. Atualize o navegador ou envie os CSVs soltos.');
+    const buf = await arquivo.arrayBuffer(); const v = new DataView(buf);
+    let fim = buf.byteLength - 22; while (fim >= 0 && v.getUint32(fim, true) !== 0x06054b50) fim--;
+    if (fim < 0) throw erro();
+    const out = []; let p = v.getUint32(fim + 16, true); const total = v.getUint16(fim + 10, true);
+    try {
+      for (let i = 0; i < total; i++) {
+        if (v.getUint32(p, true) !== 0x02014b50) throw erro();
+        const metodo = v.getUint16(p + 10, true); const tam = v.getUint32(p + 20, true);
+        const nomeTam = v.getUint16(p + 28, true); const local = v.getUint32(p + 42, true);
+        const nome = new TextDecoder().decode(new Uint8Array(buf, p + 46, nomeTam));
+        p += 46 + nomeTam + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+        if (!/\.csv$/i.test(nome) || /(^|\/)(__MACOSX|\._)/.test(nome)) continue;
+        const ini = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+        const dados = new Blob([new Uint8Array(buf, ini, tam)]);
+        const text = metodo === 0 ? await dados.text() : await new Response(dados.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+        out.push({ name: nome.split('/').pop(), text });
+      }
+    } catch { throw erro(); }
+    return out;
+  }
+
   async function viewAdminImport(view) {
     const { ultima } = await api('/api/admin/importar');
     $('#pageSub').textContent = 'Envie os CSVs exportados do CashBarber e o painel preenche o mês automaticamente';
@@ -2319,8 +2344,8 @@
           <label class="drop" id="drop" for="csvFiles">
             ${icon('db')}
             <b>Arraste os relatórios aqui ou clique para escolher</b>
-            <span class="muted">Arquivos .csv exportados do CashBarber · pode enviar todos de uma vez, até de vários meses (nome com o mês: faturamento-2026-12.csv)</span>
-            <input type="file" id="csvFiles" accept=".csv,text/csv" multiple hidden>
+            <span class="muted">Arquivos .csv ou um .zip com eles · pode enviar todos de uma vez, até de vários meses (nome com o mês: faturamento-2026-12.csv)</span>
+            <input type="file" id="csvFiles" accept=".csv,.zip,text/csv,application/zip,application/x-zip-compressed" multiple hidden>
           </label>
           <div id="fileList" class="chips" style="margin-top:12px"></div>
           <div class="import-period">
@@ -2355,7 +2380,10 @@
     const chosen = () => ({ ano: Number($('#impAno').value), mes: Number($('#impMes').value) });
     ['#impMes', '#impAno'].forEach((sel) => $(sel).addEventListener('change', () => { $('#preview').innerHTML = ''; }));
     const readAll = async (list) => {
-      files = await Promise.all([...list].filter((f) => /\.csv$/i.test(f.name) || f.type.includes('csv')).map((f) => f.text().then((text) => ({ name: f.name, text }))));
+      try {
+        files = (await Promise.all([...list].map((f) => (/\.zip$/i.test(f.name) || f.type.includes('zip') ? csvsDoZip(f)
+          : /\.csv$/i.test(f.name) || f.type.includes('csv') ? f.text().then((text) => [{ name: f.name, text }]) : [])))).flat();
+      } catch (e) { files = []; toast(e.message, 'err'); }
       $('#fileList').innerHTML = files.map((f) => `<span class="chip on">${esc(f.name)}</span>`).join('') || '<span class="muted">Nenhum CSV selecionado</span>';
       $('#analyze').disabled = !files.length;
       $('#preview').innerHTML = '';
