@@ -16,7 +16,8 @@ const f = (name, text) => ({ name, text });
 const novas = f('novas', `Nome do plano;Cliente;Status;Telefone;Data de assinatura
 Clube;Ana Um;Em dia;(11) 90000-0001;${D(5)}
 Clube;Bia Dois;Em dia;(11) 90000-0002;${D(6)}
-Clube Plus;Eva Cinco;Em dia;(11) 90000-0005;${D(8)}`);
+Clube Plus;Eva Cinco;Em dia;(11) 90000-0005;${D(8)}
+Clube;Gil Sete;not_authorized;(11) 90000-0007;${D(8)}`);
 const canc = f('canc', `Plano;Cliente;Telefone;Data assinatura;Data de cancelamento;Motivo
 Clube;Caio Tres;(11) 90000-0003;01/01/2025;${D(7)};Preço
 Clube;Eva Cinco;(11) 90000-0005;01/01/2025;${D(8)};Upgrade / Downgrade`);
@@ -40,6 +41,14 @@ test.before(migrate);
 test('assinaturas e cancelamentos contam mesmo sem as comandas no envio', async () => {
   const { assinaturas: a } = await importer.analyze([novas, canc], { ano, mes });
   assert.deepEqual([a.novas_no_mes, a.cancelamentos, a.trocas], [2, 1, 1]);
+});
+
+test('quem assinou e já saiu continua contando como assinatura nova do mês', async () => {
+  const hoje = f('novas', novas.text.replace('Bia Dois;Em dia', 'Bia Dois;inactive'));
+  for (const extra of [[], [comandas]]) {
+    const { assinaturas: a } = await importer.analyze([hoje, canc, ...extra], { ano, mes });
+    assert.deepEqual([a.novas_no_mes, a.cancelamentos], [2, 1]);
+  }
 });
 
 test('relatório de outro mês é recusado', async () => {

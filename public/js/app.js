@@ -1884,7 +1884,7 @@
         ${cardTicket('distintos', 'Ticket por cliente distinto', 'users', 'clientes')}
         ${cardTicket('assinantes', 'Ticket do assinante', 'star', 'assinantes')}
         ${cardTicket('avulsos', 'Ticket do avulso', 'ticket', 'avulsos')}
-        ${kpi({ label: 'Geração de demanda', value: D.novos == null && D.sem_pref == null ? '—' : int((D.novos || 0) + (D.sem_pref || 0)), foot: `${val(D.novos, int)} novos · ${D.sem_pref == null ? 'sem preferência não informado' : `${int(D.sem_pref)} sem preferência`}`, ic: 'spark' })}
+        ${kpi({ label: 'Geração de demanda', value: D.novos == null && D.sem_pref == null ? '—' : int((D.novos || 0) + (D.sem_pref || 0)), foot: `${val(D.novos, int)} novos atendidos${D.cadastros != null ? ` (${int(D.cadastros)} cadastros)` : ''} · ${D.sem_pref == null ? 'sem preferência não informado' : `${int(D.sem_pref)} sem preferência`}`, ic: 'spark' })}
       </div>
 
       <div class="card fade-in">
@@ -1892,7 +1892,7 @@
         ${temTicket ? `<div style="height:280px"><canvas id="cTicket"></canvas></div>
         <div class="table-wrap" style="margin-top:14px"><table class="t"><thead><tr><th>Mês</th><th class="r">Clientes distintos</th><th class="r">Ticket</th><th class="r">Assinantes</th><th class="r">Ticket</th><th class="r">Avulsos</th><th class="r">Ticket</th><th class="r">Avulso por comanda</th></tr></thead>
           <tbody>${[...d.ticket].reverse().filter((t) => !t.vazio).map((t) => `<tr><td><b>${t.nome}</b>${t.parcial ? ' <span class="muted">em andamento</span>' : ''}</td>${['distintos', 'assinantes', 'avulsos'].map((k) => `<td class="r num">${int(t[k].clientes)}</td><td class="r num"><b>${val(t[k].ticket_cliente)}</b></td>`).join('')}<td class="r num">${val(t.avulsos.ticket_comanda)}</td></tr>`).join('')}</tbody></table></div>` : vazio('Importe o relatório de Faturamento (comandas) do mês.')}
-        <p class="muted" style="font-size:12px;margin:10px 0 0">Ticket = tudo o que o grupo gastou no mês (mensalidade do clube, serviços, produtos e bar) dividido pelo número de clientes, cada pessoa contada uma vez. Assinante = pagou o clube, está na lista de assinantes ou usou o clube no mês. O valor da venda do clube anual não entra.${T.sem_identificacao ? ` Vendas sem cliente identificado ficaram fora: ${brl(T.sem_identificacao)} em ${T.nome}.` : ''}</p>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Ticket = tudo o que o grupo gastou no mês (mensalidade do clube, serviços, produtos e bar) dividido pelo número de clientes, cada pessoa contada uma vez. Assinante = pagou o clube, está na lista de assinantes ou usou o clube no mês. O valor da venda do clube anual não entra.${T.sem_identificacao ? ` Vendas em nome de "Avulso", sem cadastro, só entram no valor por comanda: ${brl(T.sem_identificacao)} em ${T.nome}.` : ''}</p>
       </div>
 
       <div class="card fade-in">
@@ -1913,16 +1913,16 @@
       <div class="card fade-in">
         <div class="card-h"><h3>${icon('spark')} Geração de demanda por mês</h3><div class="grow"></div>${temDem ? legendHtml([{ label: 'Clientes novos', color: cssVar('--s1') }, { label: 'Sem preferência', color: cssVar('--s2') }]) : ''}</div>
         ${temDem ? '<div style="height:220px"><canvas id="cDem"></canvas></div>' : vazio('Importe o relatório de Clientes novos ou de Captação.')}
-        <p class="muted" style="font-size:12px;margin:10px 0 0">Cliente novo = cadastrado no mês, contado para o barbeiro da primeira visita. Sem preferência = marcou sem escolher barbeiro, contado para quem atendeu. Cada cliente conta uma vez no mês.${d.demanda.every((x) => x.sem_pref == null) ? ' Os agendamentos importados ainda não informam quem marcou sem preferência.' : ''}</p>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">Cliente novo = cadastrado no mês e atendido em até 60 dias, contado para o barbeiro da primeira visita. Sem preferência = marcou sem escolher barbeiro, contado para quem atendeu. Cada cliente conta uma vez no mês.${d.demanda.every((x) => x.sem_pref == null) ? ' Os agendamentos importados ainda não informam quem marcou sem preferência.' : ''}</p>
       </div>
 
       <div class="grid g-2">
         <div class="card fade-in"><div class="card-h"><h3>${icon('clock')} Tempo dos clientes na casa</h3></div>
           ${d.clientes.tem_dados ? `<p style="margin:0 0 12px">Média de <b>${tempoTxt(d.clientes.media)}</b> · metade tem ${tempoTxt(d.clientes.mediana)} ou mais</p>${faixas(d.clientes)}` : vazio('Importe a Captação de clientes com todo o histórico de cadastros.')}
-          <p class="muted" style="font-size:12px;margin:10px 0 0">Clientes atendidos nos últimos 4 meses, pela data de cadastro no CashBarber.${d.clientes.sem_cadastro ? ` ${int(d.clientes.sem_cadastro)} sem data de cadastro importada.` : ''}</p></div>
+          <p class="muted" style="font-size:12px;margin:10px 0 0">Clientes atendidos nos últimos 4 meses, pela data de cadastro no CashBarber (quem já vinha antes do sistema conta só a partir do cadastro).${d.clientes.sem_cadastro ? ` ${int(d.clientes.sem_cadastro)} sem data de cadastro importada.` : ''}</p></div>
         <div class="card fade-in"><div class="card-h"><h3>${icon('star')} Tempo no clube</h3></div>
           ${d.clube.atuais ? `<p style="margin:0 0 12px">Assinantes atuais: média de <b>${tempoTxt(d.clube.atuais.media)}</b> · metade tem ${tempoTxt(d.clube.atuais.mediana)} ou mais</p>${faixas(d.clube.atuais)}` : vazio('Importe a lista de Assinantes.')}
-          <p class="muted" style="font-size:12px;margin:10px 0 0">${d.clube.referencia ? `Lista de ${d.clube.referencia}. ` : ''}${d.clube.cancelados ? `Quem cancelou nos últimos 12 meses ficou em média ${tempoTxt(d.clube.cancelados.media)} (${int(d.clube.cancelados.clientes)} clientes, sem trocas de plano).` : ''}</p></div>
+          <p class="muted" style="font-size:12px;margin:10px 0 0">${d.clube.referencia ? `Lista de ${d.clube.referencia}, pela data do plano atual: troca de plano recomeça a contagem. ` : ''}${d.clube.cancelados ? `Quem cancelou nos últimos 12 meses ficou em média ${tempoTxt(d.clube.cancelados.media)} (${int(d.clube.cancelados.clientes)} clientes, sem trocas de plano).` : ''}</p></div>
       </div>
       ${falta.length || d.faltam.assinantes ? `<div class="card fade-in"><div class="card-h"><h3>${icon('alert')} O que falta importar</h3><div class="grow"></div><a class="btn btn-sm" href="#/admin/importar">Importar</a></div>
         <div class="table-wrap"><table class="t"><thead><tr><th>Relatório</th><th>Meses sem dados</th></tr></thead><tbody>${d.faltam.assinantes ? '<tr><td><b>Assinantes</b></td><td>lista atual</td></tr>' : ''}${falta.map(([n, l]) => `<tr><td><b>${n}</b></td><td style="white-space:normal">${l.join(', ')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
@@ -2319,7 +2319,7 @@
           <label class="drop" id="drop" for="csvFiles">
             ${icon('db')}
             <b>Arraste os relatórios aqui ou clique para escolher</b>
-            <span class="muted">Arquivos .csv exportados do CashBarber · pode enviar todos de uma vez</span>
+            <span class="muted">Arquivos .csv exportados do CashBarber · pode enviar todos de uma vez, até de vários meses (nome com o mês: faturamento-2026-12.csv)</span>
             <input type="file" id="csvFiles" accept=".csv,text/csv" multiple hidden>
           </label>
           <div id="fileList" class="chips" style="margin-top:12px"></div>
@@ -2368,10 +2368,56 @@
     $('#analyze').onclick = async () => {
       const btn = $('#analyze'); btn.disabled = true;
       try {
-        const { plan } = await api('/api/admin/importar', { method: 'POST', body: { files, ...chosen() } });
-        renderPreview(plan);
+        const lotes = lotesPorMes();
+        if (lotes) await previaLotes(lotes, btn);
+        else {
+          const { plan } = await api('/api/admin/importar', { method: 'POST', body: { files, ...chosen() } });
+          renderPreview(plan);
+        }
       } catch (e) { toast(e.message, 'err'); } finally { btn.disabled = false; }
     };
+
+    // Vários meses de uma vez: o mês vem do nome do arquivo (faturamento-2026-12.csv). Os arquivos sem mês (assinantes,
+    // captação) vão com o mês mais recente; o cadastro da equipe entra antes de todos, para os nomes já saírem certos.
+    function lotesPorMes() {
+      const mesDe = (f) => f.name.match(/(20\d{2})[-_ ](0[1-9]|1[0-2])(?!\d)/);
+      const grupos = new Map();
+      for (const f of files) { const x = mesDe(f); if (x) { const k = `${x[1]}-${x[2]}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(f); } }
+      if (grupos.size < 2) return null;
+      const lotes = [...grupos].sort(([a], [b]) => a.localeCompare(b)).map(([k, l]) => ({ ano: Number(k.slice(0, 4)), mes: Number(k.slice(5)), nome: `${MONTHS[Number(k.slice(5)) - 1]}/${k.slice(0, 4)}`, files: l }));
+      const soltos = files.filter((f) => !mesDe(f)); const equipe = soltos.filter((f) => /usuario|equipe/i.test(f.name));
+      const ult = lotes[lotes.length - 1];
+      ult.files = [...ult.files, ...soltos.filter((f) => !equipe.includes(f))];
+      if (equipe.length) lotes.unshift({ ano: ult.ano, mes: ult.mes, nome: 'Cadastro da equipe', files: equipe });
+      return lotes;
+    }
+    async function previaLotes(lotes, btn) {
+      const rotuloBtn = btn.innerHTML; const linhas = [];
+      try {
+        for (const [i, l] of lotes.entries()) {
+          btn.textContent = `Analisando ${i + 1} de ${lotes.length}…`;
+          try { linhas.push({ l, plan: (await api('/api/admin/importar', { method: 'POST', body: { files: l.files, ano: l.ano, mes: l.mes } })).plan }); } catch (e) { linhas.push({ l, erro: e.message }); }
+        }
+      } finally { btn.innerHTML = rotuloBtn; }
+      const erros = linhas.filter((x) => x.erro); const v = (x, f = int) => (x == null ? '—' : f(x));
+      $('#preview').innerHTML = `<div class="card fade-in"><div class="card-h"><h3>Prévia · ${lotes.length} importações</h3></div>
+        <div class="table-wrap"><table class="t"><thead><tr><th>Mês</th><th class="r">Arquivos</th><th class="r">Faturamento</th><th class="r">Assinaturas novas</th><th class="r">Cancelamentos</th><th class="r">Assinantes em dia</th><th class="r">Pendentes</th><th>Situação</th></tr></thead>
+        <tbody>${linhas.map(({ l, plan, erro }, i) => { const a = plan?.assinaturas; const fora = [...(plan?.ignorados || []).map((n) => `não reconhecido: ${n}`), ...(plan?.avisos || [])];
+          return `<tr><td><b>${l.nome}</b></td><td class="r num">${l.files.length}</td><td class="r num">${v(plan?.financeiro?.resumo.faturamento_total, brl)}</td><td class="r num">${v(a?.novas_no_mes)}</td><td class="r num">${v(a?.cancelamentos)}</td><td class="r num">${v(a?.ativos)}</td><td class="r num">${v(a?.inadimplentes)}</td><td data-sit="${i}" style="white-space:normal">${erro ? `<span class="badge bad">${esc(erro)}</span>` : fora.length ? `<span class="badge warn" style="white-space:normal">${esc(fora.join(' · '))}</span>` : 'pronto'}</td></tr>`; }).join('')}</tbody></table></div>
+        <div class="banner" style="margin-top:20px"><div class="grow">${erros.length ? 'Corrija os arquivos com erro antes de importar.' : 'Importar substitui o faturamento diário e atualiza os profissionais de todos esses meses.'} Mantenha esta tela aberta até terminar.</div>
+          <button class="btn btn-primary" id="confirmLotes" ${erros.length ? 'disabled' : ''}>${icon('check')} Importar tudo</button></div></div>`;
+      $('#confirmLotes').onclick = async () => {
+        const b = $('#confirmLotes'); b.disabled = true;
+        for (const [i, { l }] of linhas.entries()) {
+          const sit = $(`[data-sit="${i}"]`); if (!sit) return; // saiu da tela
+          sit.textContent = 'importando…';
+          try { await api('/api/admin/importar', { method: 'POST', body: { files: l.files, ano: l.ano, mes: l.mes, confirmar: true } }); sit.innerHTML = '<span class="badge good">importado</span>'; } catch (e) {
+            sit.innerHTML = `<span class="badge bad">${esc(e.message)}</span>`; toast(`Parou em ${l.nome}. Os meses anteriores já foram importados.`, 'err'); b.disabled = false; return;
+          }
+        }
+        toast('Todos os meses foram importados');
+      };
+    }
 
     function renderPreview(plan) {
       const f = plan.financeiro; const r = f?.resumo; const ag = plan.agenda; const as = plan.assinaturas; const eq = plan.equipe;

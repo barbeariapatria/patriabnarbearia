@@ -41,9 +41,9 @@ function indice() {
 function ticketDoMes(rep, anuais, n) {
   const gasto = rep('gasto_clientes', n); const visitas = rep('visitas', n);
   if (!gasto && !visitas) return null;
-  const idx = indice(); let semNome = 0;
+  const idx = indice(); let semNome = 0; let semNomeN = 0;
   for (const [k, nome, qtd, valor, clube] of gasto || []) {
-    if (GENERICO.test(normalize(nome))) { semNome = round2(semNome + valor); continue; }
+    if (GENERICO.test(normalize(nome))) { semNome = round2(semNome + valor); semNomeN += qtd; continue; }
     const c = idx.criar(k, nome);
     c.comandas += qtd; c.valor += valor; c.clube += clube; if (clube > 0) c.assinante = true;
   }
@@ -61,7 +61,10 @@ function ticketDoMes(rep, anuais, n) {
     return { clientes: l.length, comandas, valor_comandas: valor, valor_clube: clube, total: round2(valor + clube),
       ticket_cliente: gasto && l.length ? round2((valor + clube) / l.length) : null, ticket_comanda: comandas ? round2(valor / comandas) : null };
   };
-  return { tem_gasto: !!gasto, sem_identificacao: semNome, distintos: grupo(idx.todos), assinantes: grupo(idx.todos.filter((c) => c.assinante)), avulsos: grupo(idx.todos.filter((c) => !c.assinante)) };
+  // "AVULSO" (sem cadastro) não diz quantas pessoas são: fora do ticket por cliente, mas entra no valor por comanda do avulso
+  const avulsos = grupo(idx.todos.filter((c) => !c.assinante));
+  avulsos.ticket_comanda = avulsos.comandas + semNomeN ? round2((avulsos.valor_comandas + semNome) / (avulsos.comandas + semNomeN)) : null;
+  return { tem_gasto: !!gasto, sem_identificacao: semNome, distintos: grupo(idx.todos), assinantes: grupo(idx.todos.filter((c) => c.assinante)), avulsos };
 }
 
 async function calcular(y, m) {
@@ -104,7 +107,7 @@ async function calcular(y, m) {
     const base = { mes: isoMes(n), nome: rotulo(n), parcial: parcial && n === alvo };
     // a "geração de demanda" das planilhas antigas mede outra coisa: sem o relatório de cadastros o mês fica vazio
     if (!cap) return { ...base, novos: null, atendidos: null, voltaram: null, sem_pref: somarSp(new Set()) };
-    if (!rep('visitas', n)) return { ...base, novos: new Set(cap.map((c) => c.k || normalize(c.nome))).size, atendidos: null, voltaram: null };
+    if (!rep('visitas', n)) return { ...base, cadastros: new Set(cap.map((c) => c.k || normalize(c.nome))).size, novos: null, atendidos: null, voltaram: null };
     const vis = new Map(); const visNome = new Map();
     for (let i = n; i <= alvo; i++) for (const [k, nome, pid, d] of rep('visitas', i) || []) {
       const nn = normalize(nome);
@@ -116,14 +119,14 @@ async function calcular(y, m) {
       const id = c.k || normalize(c.nome); if (vistos.has(id)) continue; vistos.add(id);
       const ks = visNome.get(normalize(c.nome));
       const kv = vis.has(c.k) ? c.k : ks?.size === 1 ? [...ks][0] : null;
-      const vs = (vis.get(kv) || []).filter((v) => v.d >= c.cadastro).sort((a, b) => a.d.localeCompare(b.d));
+      const vs = (vis.get(kv) || []).filter((v) => v.d >= c.cadastro && Date.parse(v.d) - Date.parse(c.cadastro) <= 60 * 864e5).sort((a, b) => a.d.localeCompare(b.d));
       if (!vs.length) continue;
       const voltou = vs.some((v) => v.d > vs[0].d);
       novosK.add(kv); atendidos++; if (voltou) voltaram++;
       const chave = `${n}|${vs[0].pid}`; const x = demanda.get(chave) || { novos: 0, voltaram: 0, sem_pref: 0 };
       x.novos++; if (voltou) x.voltaram++; demanda.set(chave, x);
     }
-    return { ...base, novos: vistos.size, atendidos, voltaram, sem_pref: somarSp(novosK) };
+    return { ...base, cadastros: vistos.size, novos: atendidos, atendidos, voltaram, sem_pref: somarSp(novosK) };
   });
 
   const equipe = []; const sairam = [];
@@ -141,7 +144,7 @@ async function calcular(y, m) {
     const cb = dir.find((d) => p.external_id && String(d.id) === String(p.external_id))?.desde || null;
     const dado1 = primeiro != null ? `${isoMes(primeiro)}-01` : null;
     const manual = admissoes[p.id] || null;
-    const desde = manual || [cb, dado1].filter(Boolean).sort()[0] || null;
+    const desde = manual || (cb && (!dado1 || cb.slice(0, 7) <= dado1.slice(0, 7)) ? cb : dado1) || null;
     const serie = eixo.map((n) => ({ mes: isoMes(n), nome: rotulo(n), faturamento: val(n), atendimentos: val(n, 'clientes_atendidos'), novos: demanda.get(`${n}|${p.id}`)?.novos ?? null }));
     const dem = demanda.get(`${alvo}|${p.id}`) || (rep('captacao', alvo) && rep('visitas', alvo) ? { novos: 0, voltaram: 0, sem_pref: 0 } : null);
     equipe.push({

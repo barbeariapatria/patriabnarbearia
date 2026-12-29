@@ -156,11 +156,23 @@ async function analyze(files, escolhido = {}) {
   }
   // Troca de plano (motivo "Upgrade / Downgrade"): o cliente continua no clube, então não é cancelamento nem assinatura nova
   const ehTroca = (r) => /UPGRADE|DOWNGRADE/.test(normalize(r.MOTIVO));
-  const foneTroca = new Set((reports.cancelamentos || []).filter(ehTroca).map(foneDe).filter((f) => f.length >= 10));
-  // também é troca quem cancelou um plano e assinou outro depois (ou no mesmo dia)
-  const cancelouAntes = (r) => (reports.cancelamentos || []).some((c) => foneDe(c).length >= 10 && foneDe(c) === foneDe(r)
-    && (brDate(c['DATA DE CANCELAMENTO']) || '9') <= (brDate(r['DATA DE ASSINATURA']) || ''));
-  const novasReais = (reports.novas_assinaturas || []).filter((r) => r.CLIENTE && emDia(r.STATUS) && !foneTroca.has(foneDe(r)) && !cancelouAntes(r));
+  // A venda é troca quando o cliente tinha uma assinatura anterior cancelada no período (o plano novo entra no lugar)
+  const antesDaVenda = (c, data) => { const d = brDate(c['DATA ASSINATURA']) || brDate(c['DATA DE CANCELAMENTO']); return !!d && d < data; };
+  const vendaETroca = (r) => {
+    const id = idsCliente(r.CLIENTE, r.TELEFONE); const data = brDate(r['DATA DE ASSINATURA']);
+    return (reports.cancelamentos || []).some((c) => antesDaVenda(c, data) && mesmoCliente(idsCliente(c.CLIENTE, c.TELEFONE), id));
+  };
+  // O status do relatório é o de hoje, não o do dia da venda: quem assinou em março e já saiu aparece como "inactive",
+  // e continua sendo uma assinatura nova de março. Só fica de fora o cartão que nunca passou.
+  const pagouClube = (reports.comandas || []).filter((c) => normalize(c.TIPO) === 'ASSINATURA' && c.CLIENTE).map((c) => idsCliente(c.CLIENTE));
+  const vendaValida = (r) => {
+    if (!r.CLIENTE || !brDate(r['DATA DE ASSINATURA'])) return false;
+    if (emDia(r.STATUS)) return true;
+    if (pagouClube.length) { const id = idsCliente(r.CLIENTE, r.TELEFONE); return pagouClube.some((c) => mesmoCliente(c, id)); }
+    return !/NOT AUTHORIZED|NAO AUTORIZAD/.test(normalize(r.STATUS)) && !!normalize(r.STATUS);
+  };
+  const vendasValidas = (reports.novas_assinaturas || []).filter(vendaValida);
+  const novasReais = vendasValidas.filter((r) => !vendaETroca(r));
 
   // ---- mês do relatório (pelas comandas e/ou agendamentos)
   const comandas = (reports.comandas || []).map((r) => ({
@@ -328,10 +340,11 @@ async function analyze(files, escolhido = {}) {
     // Troca de plano não é assinatura nova.
     const assinou = [
       ...(reports.novas_assinaturas ? novasReais.map((r) => [r, 'DATA DE ASSINATURA']) : (reports.assinantes || []).map((r) => [r, 'DATA DE CRIACAO'])),
-      ...(reports.cancelamentos || []).filter((r) => !ehTroca(r)).map((r) => [r, 'DATA ASSINATURA']),
+      ...(reports.novas_assinaturas ? [] : reports.cancelamentos || []).filter((r) => !ehTroca(r)).map((r) => [r, 'DATA ASSINATURA']),
     ].map(([r, col]) => ({ ...idsCliente(r.CLIENTE, r.TELEFONE), data: brDate(r[col]) })).filter((x) => x.data?.startsWith(mesIso) && (x.fone || x.nome));
     const canceladas = (reports.cancelamentos || []).map((r) => ({ ...idsCliente(r.CLIENTE, r.TELEFONE), data: brDate(r['DATA DE CANCELAMENTO']), troca: ehTroca(r) }));
-    const novosClube = assinou.filter((x) => !canceladas.some((c) => mesmoCliente(c, x) && (c.troca || (c.data && c.data <= x.data))));
+    // (as assinaturas vendidas já vêm sem as trocas; a data de criação da lista de assinantes, não)
+    const novosClube = reports.novas_assinaturas ? assinou : assinou.filter((x) => !canceladas.some((c) => mesmoCliente(c, x) && (c.troca || (c.data && c.data <= x.data))));
     const usadas = new Set();
     const cobrancaNova = new Set();
     for (const c of [...comandas].filter((x) => x.tipo === 'ASSINATURA' && x.valor > 0).sort((p, q) => p.date.localeCompare(q.date))) {
@@ -463,10 +476,9 @@ async function analyze(files, escolhido = {}) {
     for (const r of reports.assinantes || []) if (r.CLIENTE && r.PLANO && emDia(r.STATUS) && baseValida) planos[r.PLANO] = (planos[r.PLANO] || 0) + 1;
     const cancelTodos = (reports.cancelamentos || []).filter((r) => r.CLIENTE && brDate(r['DATA DE CANCELAMENTO'])?.startsWith(mesIso));
     // quem cancelou e assinou de novo no mesmo período também é troca, não cancelamento
-    const foneNova = new Set((reports.novas_assinaturas || []).filter((r) => emDia(r.STATUS)).map(foneDe).filter((f) => f.length >= 10));
-    const cancelMes = cancelTodos.filter((r) => !ehTroca(r) && !foneNova.has(foneDe(r)));
+    const cancelMes = cancelTodos.filter((c) => !ehTroca(c) && !vendasValidas.some((v) => antesDaVenda(c, brDate(v['DATA DE ASSINATURA']))
+      && brDate(v['DATA DE ASSINATURA']) >= brDate(c['DATA DE CANCELAMENTO']) && mesmoCliente(idsCliente(v.CLIENTE, v.TELEFONE), idsCliente(c.CLIENTE, c.TELEFONE))));
     const novasMes = new Set(novasReais.filter((r) => brDate(r['DATA DE ASSINATURA'])?.startsWith(mesIso)).map((r) => foneDe(r) || normalize(r.CLIENTE)));
-    for (const r of cancelTodos) if (!ehTroca(r) && foneNova.has(foneDe(r))) novasMes.delete(foneDe(r));
     assinaturas = {
       trocas: reports.cancelamentos ? new Set(cancelTodos.filter((r) => !cancelMes.includes(r)).map((r) => foneDe(r) || normalize(r.CLIENTE))).size : null,
       total: reports.assinantes && baseValida ? reports.assinantes.filter((r) => r.CLIENTE && normalize(r.STATUS) && !foraDoClube(r.STATUS)).length : null,
@@ -690,6 +702,15 @@ async function apply(plan) {
       const keep = [];
       for (const p of plan.financeiro.profissionais) {
         const id = await ensurePro(p);
+        // sem o relatório de itens por profissional, mantém o bar já descontado deste barbeiro numa importação anterior do mês
+        if (!p.bar) {
+          const antes = await q.get('SELECT bar FROM professional_monthly WHERE professional_id = ? AND year = ? AND month = ?', id, y, m);
+          if (antes?.bar > 0) {
+            const pagos = p.ticket_medio ? p.faturamento_total / p.ticket_medio : 0;
+            p.bar = round2(Math.min(antes.bar, p.faturamento_total)); p.faturamento_total = round2(p.faturamento_total - p.bar);
+            if (pagos) p.ticket_medio = round2(p.faturamento_total / pagos);
+          }
+        }
         // quem foi desativado continua fora (importar um mês antigo não traz de volta quem já saiu);
         // um nome novo que o CashBarber já marca como inativo também entra como inativo
         if (!p.id && inativosCB.has(normalize(p.nome_cashbarber))) await q.run('UPDATE professionals SET active = 0 WHERE id = ?', id);
